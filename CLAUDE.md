@@ -1,0 +1,17 @@
+# claude-study
+
+Repositório de estudos com vários projetos independentes, um por pasta. Sempre trabalhe
+dentro da pasta do projeto em questão e rode os comandos a partir dela.
+Documentação e mensagens para o usuário em português.
+
+## massa-de-forno/
+API de gestão de restaurante — Node 22 + TypeScript (tsx), Express 5, Zod, `node:sqlite`.
+
+- Comandos: `npm test`, `npm run typecheck`, `npm run seed`, `npm run dev`
+- Dinheiro sempre em **centavos** (inteiros, sufixo `Cents`).
+- Regras de negócio ficam em `src/modules/<modulo>/<modulo>.service.ts` (sem HTTP);
+  `<modulo>.routes.ts` só traduz HTTP ↔ serviço. Serviços são ligados em `src/services.ts`.
+- Operações com várias escritas usam `transaction()` de `src/db/connection.ts`.
+- Toda mudança de estoque passa por movimentação (`ingredient_movements`).
+- Ao mudar uma regra, atualize o teste em `test/` e a seção correspondente do README.
+- Sem interface visual por enquanto (o usuário vai planejar o fluxo de telas).

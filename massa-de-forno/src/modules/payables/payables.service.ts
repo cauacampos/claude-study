@@ -1,0 +1,161 @@
+import { z } from "zod";
+import type { Database } from "../../db/connection.js";
+import { ConflictError, NotFoundError } from "../../shared/errors.js";
+import { nowIso, today } from "../../shared/dates.js";
+import { dateOnly, positiveCents } from "../../shared/validation.js";
+
+export const PAYABLE_CATEGORIES = [
+  "fornecedor",
+  "aluguel",
+  "energia",
+  "agua",
+  "gas",
+  "salario",
+  "imposto",
+  "manutencao",
+  "outros",
+] as const;
+
+export const createPayableSchema = z.object({
+  description: z.string().trim().min(1),
+  supplier: z.string().trim().optional(),
+  category: z.enum(PAYABLE_CATEGORIES),
+  amountCents: positiveCents,
+  dueDate: dateOnly,
+  notes: z.string().trim().optional(),
+});
+
+export const updatePayableSchema = createPayableSchema.partial();
+
+export const payableFiltersSchema = z.object({
+  status: z.enum(["pendente", "paga", "cancelada", "vencida"]).optional(),
+  category: z.enum(PAYABLE_CATEGORIES).optional(),
+  from: dateOnly.optional(),
+  to: dateOnly.optional(),
+});
+
+export interface Payable {
+  id: number;
+  description: string;
+  supplier: string | null;
+  category: (typeof PAYABLE_CATEGORIES)[number];
+  amountCents: number;
+  dueDate: string;
+  status: "pendente" | "paga" | "cancelada";
+  /** Calculado: pendente e com vencimento anterior a hoje. */
+  overdue: boolean;
+  paidAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+type Row = Record<string, any>;
+
+export class PayablesService {
+  constructor(private readonly db: Database) {}
+
+  list(input: z.input<typeof payableFiltersSchema> = {}): Payable[] {
+    const f = payableFiltersSchema.parse(input);
+    const where: string[] = [];
+    const params: string[] = [];
+    if (f.status === "vencida") {
+      where.push("status = 'pendente' AND due_date < ?");
+      params.push(today());
+    } else if (f.status) {
+      where.push("status = ?");
+      params.push(f.status);
+    }
+    if (f.category) {
+      where.push("category = ?");
+      params.push(f.category);
+    }
+    if (f.from) {
+      where.push("due_date >= ?");
+      params.push(f.from);
+    }
+    if (f.to) {
+      where.push("due_date <= ?");
+      params.push(f.to);
+    }
+    const rows = this.db
+      .prepare(`SELECT * FROM payables ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY due_date, id`)
+      .all(...params) as Row[];
+    return rows.map(toPayable);
+  }
+
+  get(id: number): Payable {
+    const row = this.db.prepare("SELECT * FROM payables WHERE id = ?").get(id) as Row | undefined;
+    if (!row) throw new NotFoundError("Conta a pagar", id);
+    return toPayable(row);
+  }
+
+  create(input: z.input<typeof createPayableSchema>): Payable {
+    const d = createPayableSchema.parse(input);
+    const now = nowIso();
+    const { lastInsertRowid } = this.db
+      .prepare(
+        `INSERT INTO payables (description, supplier, category, amount_cents, due_date, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(d.description, d.supplier ?? null, d.category, d.amountCents, d.dueDate, d.notes ?? null, now, now);
+    return this.get(Number(lastInsertRowid));
+  }
+
+  update(id: number, input: z.input<typeof updatePayableSchema>): Payable {
+    const d = updatePayableSchema.parse(input);
+    const current = this.assertPending(id);
+    this.db
+      .prepare(
+        `UPDATE payables SET description = ?, supplier = ?, category = ?, amount_cents = ?, due_date = ?, notes = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        d.description ?? current.description,
+        d.supplier ?? current.supplier,
+        d.category ?? current.category,
+        d.amountCents ?? current.amountCents,
+        d.dueDate ?? current.dueDate,
+        d.notes ?? current.notes,
+        nowIso(),
+        id,
+      );
+    return this.get(id);
+  }
+
+  pay(id: number): Payable {
+    this.assertPending(id);
+    const now = nowIso();
+    this.db.prepare("UPDATE payables SET status = 'paga', paid_at = ?, updated_at = ? WHERE id = ?").run(now, now, id);
+    return this.get(id);
+  }
+
+  cancel(id: number): Payable {
+    this.assertPending(id);
+    this.db.prepare("UPDATE payables SET status = 'cancelada', updated_at = ? WHERE id = ?").run(nowIso(), id);
+    return this.get(id);
+  }
+
+  private assertPending(id: number): Payable {
+    const p = this.get(id);
+    if (p.status !== "pendente") throw new ConflictError(`Conta a pagar ${id} está "${p.status}"`);
+    return p;
+  }
+}
+
+function toPayable(r: Row): Payable {
+  return {
+    id: r.id,
+    description: r.description,
+    supplier: r.supplier,
+    category: r.category,
+    amountCents: r.amount_cents,
+    dueDate: r.due_date,
+    status: r.status,
+    overdue: r.status === "pendente" && r.due_date < today(),
+    paidAt: r.paid_at,
+    notes: r.notes,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}

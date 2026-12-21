@@ -1,0 +1,27 @@
+import { Router } from "express";
+import type { PayablesService } from "./payables.service.js";
+import { idParam } from "../../shared/validation.js";
+
+export function payablesRoutes(service: PayablesService): Router {
+  const r = Router();
+  // GET /payables?status=vencida&category=fornecedor&from=2026-12-01&to=2026-12-31
+  r.get("/", (req, res) => {
+    res.json(service.list(req.query as Record<string, string>));
+  });
+  r.get("/:id", (req, res) => {
+    res.json(service.get(idParam.parse(req.params.id)));
+  });
+  r.post("/", (req, res) => {
+    res.status(201).json(service.create(req.body));
+  });
+  r.patch("/:id", (req, res) => {
+    res.json(service.update(idParam.parse(req.params.id), req.body));
+  });
+  r.post("/:id/pay", (req, res) => {
+    res.json(service.pay(idParam.parse(req.params.id)));
+  });
+  r.post("/:id/cancel", (req, res) => {
+    res.json(service.cancel(idParam.parse(req.params.id)));
+  });
+  return r;
+}

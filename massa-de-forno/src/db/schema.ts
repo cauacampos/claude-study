@@ -1,0 +1,147 @@
+/**
+ * Esquema do banco de dados (SQLite).
+ *
+ * Convenções:
+ * - Valores em dinheiro são guardados em CENTAVOS (inteiros) para evitar
+ *   erros de arredondamento com ponto flutuante. Ex.: R$ 12,50 => 1250.
+ * - Datas com hora usam ISO 8601 (ex.: 2026-12-21T19:30:00.000Z).
+ * - Datas sem hora (vencimentos) usam o formato YYYY-MM-DD.
+ */
+export const SCHEMA_SQL = /* sql */ `
+PRAGMA foreign_keys = ON;
+
+-- ---------------------------------------------------------------------------
+-- INSUMOS (estoque)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ingredients (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  name                TEXT    NOT NULL UNIQUE,
+  unit                TEXT    NOT NULL CHECK (unit IN ('kg','g','l','ml','un')),
+  stock_quantity      REAL    NOT NULL DEFAULT 0,
+  min_stock           REAL    NOT NULL DEFAULT 0,
+  cost_per_unit_cents INTEGER NOT NULL DEFAULT 0,
+  active              INTEGER NOT NULL DEFAULT 1,
+  created_at          TEXT    NOT NULL,
+  updated_at          TEXT    NOT NULL
+);
+
+-- Histórico de toda alteração de estoque (auditoria).
+CREATE TABLE IF NOT EXISTS ingredient_movements (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  ingredient_id  INTEGER NOT NULL REFERENCES ingredients(id),
+  type           TEXT    NOT NULL CHECK (type IN ('entrada','saida','ajuste','consumo')),
+  quantity       REAL    NOT NULL, -- variação aplicada ao estoque (positiva ou negativa)
+  reason         TEXT,
+  order_id       INTEGER REFERENCES orders(id),
+  created_at     TEXT    NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- CARDÁPIO (produtos e ficha técnica)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS products (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT    NOT NULL UNIQUE,
+  description  TEXT,
+  category     TEXT    NOT NULL,
+  price_cents  INTEGER NOT NULL CHECK (price_cents >= 0),
+  active       INTEGER NOT NULL DEFAULT 1,
+  created_at   TEXT    NOT NULL,
+  updated_at   TEXT    NOT NULL
+);
+
+-- Ficha técnica: quanto de cada insumo um produto consome.
+CREATE TABLE IF NOT EXISTS product_ingredients (
+  product_id     INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  ingredient_id  INTEGER NOT NULL REFERENCES ingredients(id),
+  quantity       REAL    NOT NULL CHECK (quantity > 0),
+  PRIMARY KEY (product_id, ingredient_id)
+);
+
+-- ---------------------------------------------------------------------------
+-- MESAS
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS tables (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  number      INTEGER NOT NULL UNIQUE,
+  seats       INTEGER NOT NULL CHECK (seats > 0),
+  status      TEXT    NOT NULL DEFAULT 'livre'
+              CHECK (status IN ('livre','ocupada','reservada','inativa')),
+  created_at  TEXT    NOT NULL,
+  updated_at  TEXT    NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- PEDIDOS
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS orders (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  type                 TEXT    NOT NULL CHECK (type IN ('mesa','balcao','delivery')),
+  status               TEXT    NOT NULL DEFAULT 'aberto'
+                       CHECK (status IN ('aberto','em_preparo','pronto','entregue','fechado','cancelado')),
+  table_id             INTEGER REFERENCES tables(id),
+  customer_name        TEXT,
+  customer_phone       TEXT,
+  -- Delivery: apenas registrado. A logística de entrega é feita fora do sistema.
+  delivery_address     TEXT,
+  delivery_fee_cents   INTEGER NOT NULL DEFAULT 0,
+  service_fee_percent  REAL    NOT NULL DEFAULT 0, -- taxa de serviço (ex.: 10% em mesa)
+  discount_cents       INTEGER NOT NULL DEFAULT 0,
+  notes                TEXT,
+  cancel_reason        TEXT,
+  created_at           TEXT    NOT NULL,
+  updated_at           TEXT    NOT NULL,
+  closed_at            TEXT
+);
+
+CREATE TABLE IF NOT EXISTS order_items (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id          INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  product_id        INTEGER NOT NULL REFERENCES products(id),
+  quantity          INTEGER NOT NULL CHECK (quantity > 0),
+  unit_price_cents  INTEGER NOT NULL, -- "foto" do preço no momento do pedido
+  notes             TEXT,             -- ex.: "sem cebola"
+  stock_consumed    INTEGER NOT NULL DEFAULT 0, -- 1 = insumos já baixados do estoque
+  created_at        TEXT    NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- FINANCEIRO
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS payables (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  description   TEXT    NOT NULL,
+  supplier      TEXT,
+  category      TEXT    NOT NULL
+                CHECK (category IN ('fornecedor','aluguel','energia','agua','gas','salario','imposto','manutencao','outros')),
+  amount_cents  INTEGER NOT NULL CHECK (amount_cents > 0),
+  due_date      TEXT    NOT NULL, -- YYYY-MM-DD
+  status        TEXT    NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','paga','cancelada')),
+  paid_at       TEXT,
+  notes         TEXT,
+  created_at    TEXT    NOT NULL,
+  updated_at    TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receivables (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  description     TEXT    NOT NULL,
+  order_id        INTEGER REFERENCES orders(id),
+  payment_method  TEXT    NOT NULL
+                  CHECK (payment_method IN ('dinheiro','pix','cartao_debito','cartao_credito','fiado','outros')),
+  amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
+  due_date        TEXT    NOT NULL, -- YYYY-MM-DD (data prevista de recebimento)
+  status          TEXT    NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','recebida','cancelada')),
+  received_at     TEXT,
+  customer_name   TEXT,
+  notes           TEXT,
+  created_at      TEXT    NOT NULL,
+  updated_at      TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_status       ON orders(status);
+CREATE INDEX IF NOT EXISTS idx_order_items_order   ON order_items(order_id);
+CREATE INDEX IF NOT EXISTS idx_movements_ingredient ON ingredient_movements(ingredient_id);
+CREATE INDEX IF NOT EXISTS idx_payables_due        ON payables(status, due_date);
+CREATE INDEX IF NOT EXISTS idx_receivables_due     ON receivables(status, due_date);
+`;

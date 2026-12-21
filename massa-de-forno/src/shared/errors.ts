@@ -1,0 +1,25 @@
+/** Erro de regra de negócio, já com o status HTTP que deve ser devolvido. */
+export class AppError extends Error {
+  constructor(
+    message: string,
+    public readonly status = 400,
+  ) {
+    super(message);
+    this.name = "AppError";
+  }
+}
+
+export class NotFoundError extends AppError {
+  constructor(entity: string, id: number | string) {
+    super(`${entity} ${id} não encontrado(a)`, 404);
+    this.name = "NotFoundError";
+  }
+}
+
+/** Conflito de estado (ex.: fechar um pedido já cancelado). */
+export class ConflictError extends AppError {
+  constructor(message: string) {
+    super(message, 409);
+    this.name = "ConflictError";
+  }
+}

@@ -1,0 +1,24 @@
+import { Router } from "express";
+import type { ReceivablesService } from "./receivables.service.js";
+import { idParam } from "../../shared/validation.js";
+
+export function receivablesRoutes(service: ReceivablesService): Router {
+  const r = Router();
+  // GET /receivables?status=pendente&from=2026-12-01&to=2026-12-31
+  r.get("/", (req, res) => {
+    res.json(service.list(req.query as Record<string, string>));
+  });
+  r.get("/:id", (req, res) => {
+    res.json(service.get(idParam.parse(req.params.id)));
+  });
+  r.post("/", (req, res) => {
+    res.status(201).json(service.create(req.body));
+  });
+  r.post("/:id/receive", (req, res) => {
+    res.json(service.receive(idParam.parse(req.params.id)));
+  });
+  r.post("/:id/cancel", (req, res) => {
+    res.json(service.cancel(idParam.parse(req.params.id)));
+  });
+  return r;
+}

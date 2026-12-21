@@ -1,0 +1,57 @@
+import express, { type ErrorRequestHandler } from "express";
+import { ZodError } from "zod";
+import type { Database } from "./db/connection.js";
+import { createServices } from "./services.js";
+import { AppError } from "./shared/errors.js";
+import { ingredientsRoutes } from "./modules/ingredients/ingredients.routes.js";
+import { productsRoutes } from "./modules/products/products.routes.js";
+import { tablesRoutes } from "./modules/tables/tables.routes.js";
+import { ordersRoutes } from "./modules/orders/orders.routes.js";
+import { payablesRoutes } from "./modules/payables/payables.routes.js";
+import { receivablesRoutes } from "./modules/receivables/receivables.routes.js";
+import { reportsRoutes } from "./modules/reports/reports.routes.js";
+
+/** Cria a aplicação HTTP. Recebe o banco por parâmetro para facilitar testes. */
+export function createApp(db: Database) {
+  const services = createServices(db);
+  const app = express();
+  app.use(express.json());
+
+  app.get("/health", (_req, res) => {
+    res.json({ status: "ok", app: "Massa de Forno" });
+  });
+  app.use("/ingredients", ingredientsRoutes(services.ingredients));
+  app.use("/products", productsRoutes(services.products));
+  app.use("/tables", tablesRoutes(services.tables));
+  app.use("/orders", ordersRoutes(services.orders));
+  app.use("/payables", payablesRoutes(services.payables));
+  app.use("/receivables", receivablesRoutes(services.receivables));
+  app.use("/reports", reportsRoutes(services.reports));
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: "Rota não encontrada" });
+  });
+
+  const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+    if (err instanceof ZodError) {
+      res.status(400).json({
+        error: "Dados inválidos",
+        issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+      });
+      return;
+    }
+    if (err instanceof AppError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    if (err?.type === "entity.parse.failed") {
+      res.status(400).json({ error: "JSON inválido" });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: "Erro interno" });
+  };
+  app.use(errorHandler);
+
+  return { app, services };
+}

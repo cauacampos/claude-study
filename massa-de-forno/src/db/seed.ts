@@ -1,0 +1,99 @@
+/**
+ * Popula o banco com dados de exemplo do Massa de Forno.
+ * Uso: npm run seed   (apaga e recria o arquivo do banco)
+ */
+import { rmSync } from "node:fs";
+import { openDatabase, transaction } from "./connection.js";
+import { createServices } from "../services.js";
+import { addDays, today } from "../shared/dates.js";
+
+const DB_PATH = process.env.DB_PATH ?? "data/massa-de-forno.db";
+rmSync(DB_PATH, { force: true });
+const db = openDatabase(DB_PATH);
+const s = createServices(db);
+
+transaction(db, () => {
+  // Insumos: [nome, unidade, estoque, mínimo, custo por unidade em centavos]
+  const ingredientData = [
+    ["Farinha de trigo", "kg", 25, 10, 550],
+    ["Ovo", "un", 120, 60, 80],
+    ["Massa de lasanha", "kg", 8, 3, 1800],
+    ["Queijo muçarela", "kg", 10, 4, 4500],
+    ["Presunto", "kg", 5, 2, 3800],
+    ["Carne moída", "kg", 12, 5, 4200],
+    ["Molho de tomate", "l", 15, 5, 900],
+    ["Molho branco", "l", 6, 3, 1500],
+    ["Frango desfiado", "kg", 6, 3, 2800],
+    ["Queijo parmesão", "kg", 2, 1, 9000],
+    ["Refrigerante lata", "un", 48, 24, 350],
+    ["Suco natural (polpa)", "kg", 4, 2, 2000],
+  ] as const;
+  const ing: Record<string, number> = {};
+  for (const [name, unit, stockQuantity, minStock, costPerUnitCents] of ingredientData) {
+    ing[name] = s.ingredients.create({ name, unit, stockQuantity, minStock, costPerUnitCents }).id;
+  }
+  const i = (name: string) => ing[name]!;
+
+  s.products.create({
+    name: "Lasanha à Bolonhesa",
+    category: "massas",
+    priceCents: 4890,
+    recipe: [
+      { ingredientId: i("Massa de lasanha"), quantity: 0.15 },
+      { ingredientId: i("Carne moída"), quantity: 0.15 },
+      { ingredientId: i("Molho de tomate"), quantity: 0.2 },
+      { ingredientId: i("Queijo muçarela"), quantity: 0.1 },
+      { ingredientId: i("Queijo parmesão"), quantity: 0.02 },
+    ],
+  });
+  s.products.create({
+    name: "Lasanha de Frango",
+    category: "massas",
+    priceCents: 4590,
+    recipe: [
+      { ingredientId: i("Massa de lasanha"), quantity: 0.15 },
+      { ingredientId: i("Frango desfiado"), quantity: 0.15 },
+      { ingredientId: i("Molho branco"), quantity: 0.2 },
+      { ingredientId: i("Queijo muçarela"), quantity: 0.1 },
+    ],
+  });
+  s.products.create({
+    name: "Lasanha Presunto e Queijo",
+    category: "massas",
+    priceCents: 4290,
+    recipe: [
+      { ingredientId: i("Massa de lasanha"), quantity: 0.15 },
+      { ingredientId: i("Presunto"), quantity: 0.1 },
+      { ingredientId: i("Queijo muçarela"), quantity: 0.15 },
+      { ingredientId: i("Molho branco"), quantity: 0.2 },
+    ],
+  });
+  s.products.create({
+    name: "Refrigerante Lata",
+    category: "bebidas",
+    priceCents: 700,
+    recipe: [{ ingredientId: i("Refrigerante lata"), quantity: 1 }],
+  });
+  s.products.create({
+    name: "Suco Natural 500ml",
+    category: "bebidas",
+    priceCents: 1200,
+    recipe: [{ ingredientId: i("Suco natural (polpa)"), quantity: 0.1 }],
+  });
+
+  for (let n = 1; n <= 8; n++) s.tables.create({ number: n, seats: n <= 4 ? 4 : 2 });
+
+  const t = today();
+  s.payables.create({ description: "Aluguel do salão", category: "aluguel", amountCents: 450000, dueDate: addDays(t, 10) });
+  s.payables.create({ description: "Conta de energia", category: "energia", amountCents: 89000, dueDate: addDays(t, 5) });
+  s.payables.create({
+    description: "Compra de queijos",
+    supplier: "Laticínios Serra",
+    category: "fornecedor",
+    amountCents: 62000,
+    dueDate: addDays(t, -2), // já vencida, para ver o filtro "vencida"
+  });
+});
+
+console.log(`Banco populado em ${DB_PATH}`);
+db.close();
