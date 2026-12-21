@@ -4,7 +4,8 @@ API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardáp
 contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
 As telas ficam em [`web/`](web/) (React). Já prontas: **primeiro acesso** (cadastro do dono),
-**login**, **painel**, **pedidos (PDV)** e **usuários** (cadastro da equipe); as outras entram
+**login**, **painel**, **pedidos (PDV)**, **caixa** (pagamento) e **usuários** (cadastro da
+equipe); as outras entram
 aos poucos. Veja [Telas](#telas-web).
 
 ## Stack
@@ -92,7 +93,30 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     o endereço dele;
   - no celular/tablet o pedido fica numa barra fixa embaixo ("Ver pedido · R$ ...") que abre
     o painel por cima.
-  - O pagamento ainda não tem tela (próximo passo).
+  - o pagamento é na tela **Caixa**.
+- **Caixa** (`/caixa`, só caixa, gerente e dono; atualiza sozinho a cada 15 s):
+  - barra do caixa: **Abrir caixa** com o troco inicial; aberto, mostra a hora, as vendas e o
+    dinheiro que deve haver na gaveta, e **Fechar caixa** pede o valor contado e mostra se
+    bateu, sobrou ou faltou. Sem caixa aberto a tela não recebe (regra da API);
+  - lista **Mesas com conta aberta** e **Balcão e delivery a receber** (pedidos ainda não
+    pagos); ao escolher um, abre o painel de pagamento (no celular/tablet, por cima da lista);
+  - painel: o que foi consumido (por pedido, com o status); aviso de pedido ainda não entregue
+    com o atalho **Marcar #N como entregue** (a API só fecha a conta com tudo entregue; só
+    aparece para pedido que a cozinha já recebeu);
+    **Pré-conta** (o texto da API para o cliente conferir); na mesa, **o que pagar**: conta
+    toda ou só uma comanda individual; taxa de serviço liga/desliga; **desconto** só para
+    dono/gerente (vale ao fechar a conta inteira); totais com o já pago e o que falta;
+  - **dividir igualmente** (2 a 20 pessoas, mesmo cálculo da API, os centavos que sobram vão
+    para as primeiras) com **Cobrar uma parte**; a cada parte paga, as próximas são
+    recalculadas só entre quem ainda falta pagar;
+  - formas de pagamento da API como botões; cada um vira uma linha com o valor (já vem com o
+    que falta) e dá para misturar várias. No dinheiro, o campo **Recebido** calcula o **troco**
+    (só na tela; a API guarda o valor da venda). "Outros" pede a data em que o dinheiro entra;
+    **fiado** exige o nome do cliente;
+  - o botão de baixo diz o que vai acontecer: "Receber R$ X e fechar", "Receber R$ X de
+    Marina", "Receber R$ X (pagamento parcial)" ou por que não dá (falta valor, passou do
+    total, caixa fechado...). Fechar a conta libera a mesa; a mensagem mostra o troco e o
+    brinde de fidelidade, se o cliente ganhou.
 - **Usuários** (`/usuarios`, só dono e gerente): lista com busca, perfil, situação e último
   acesso; **Novo usuário** (nome, usuário, perfil e senha inicial) e editar (nome, perfil, nova
   senha, ativar/desativar). As regras da API aparecem na tela: só o dono cria ou altera outro
@@ -108,7 +132,8 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     **Aguardando pagamento** (contas de mesa com tudo entregue e saldo a pagar, e pedidos de
     balcão/delivery entregues e não pagos). Código de cada linha: `M3` = mesa 3, `B7` =
     balcão pedido 7, `D8` = delivery pedido 8.
-- Menu: só aparecem os itens que o perfil pode usar. As telas além do painel ainda mostram
+- Menu: só aparecem os itens que o perfil pode usar (entre 1200 e 1365 px de largura o menu
+  fica sem os ícones para caber). As telas ainda não feitas mostram
   "Esta tela ainda vai ser feita".
 
 Comandos em `web/`: `npm run dev`, `npm run build` (gera `dist/`), `npm run preview`

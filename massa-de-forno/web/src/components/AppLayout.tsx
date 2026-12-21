@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
+  Banknote,
   BarChart3,
   ChefHat,
   ClipboardList,
@@ -31,6 +32,7 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { to: "/", label: "Painel", icon: LayoutDashboard },
   { to: "/pedidos", label: "Pedidos", icon: ClipboardList, roles: FLOOR },
+  { to: "/caixa", label: "Caixa", icon: Banknote, roles: CASHIER },
   { to: "/mesas", label: "Mesas", icon: UtensilsCrossed },
   { to: "/cozinha", label: "Cozinha", icon: ChefHat },
   { to: "/estoque", label: "Estoque", icon: Package },

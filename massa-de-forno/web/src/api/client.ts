@@ -34,7 +34,8 @@ type Query = Record<string, string | number | boolean | undefined | null>;
 
 export async function api<T>(
   path: string,
-  opts: { method?: string; body?: unknown; query?: Query } = {},
+  /** text: a resposta é texto puro (ex.: pré-conta), não JSON. */
+  opts: { method?: string; body?: unknown; query?: Query; text?: boolean } = {},
 ): Promise<T> {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(opts.query ?? {})) {
@@ -60,6 +61,7 @@ export async function api<T>(
   }
 
   if (res.status === 204) return undefined as T;
+  if (opts.text && res.ok) return (await res.text()) as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     // Só encerra a sessão se o 401 é do token atual (não de uma resposta atrasada

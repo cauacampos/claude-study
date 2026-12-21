@@ -5,9 +5,10 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ComingSoonPage } from "./pages/ComingSoonPage";
 import { SetupPage } from "./pages/SetupPage";
 import { UsersPage } from "./pages/UsersPage";
-import { ADMIN, FLOOR, can, useAuth } from "./auth/AuthContext";
+import { ADMIN, CASHIER, FLOOR, can, useAuth } from "./auth/AuthContext";
 import type { Role } from "./api/types";
 import { PosPage } from "./pages/pos/PosPage";
+import { CheckoutPage } from "./pages/checkout/CheckoutPage";
 
 export function App() {
   return (
@@ -38,7 +39,15 @@ export function App() {
             </RequireRole>
           }
         />
-        {NAV.filter((n) => !["/", "/usuarios", "/pedidos"].includes(n.to)).map((n) => (
+        <Route
+          path="caixa"
+          element={
+            <RequireRole roles={CASHIER}>
+              <CheckoutPage />
+            </RequireRole>
+          }
+        />
+        {NAV.filter((n) => !["/", "/usuarios", "/pedidos", "/caixa"].includes(n.to)).map((n) => (
           <Route key={n.to} path={n.to.slice(1)} element={<ComingSoonPage title={n.label} />} />
         ))}
       </Route>

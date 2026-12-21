@@ -10,14 +10,19 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number) {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const loadRef = useRef(load);
   loadRef.current = load;
+  // Só a busca mais recente grava: uma resposta atrasada não pisa em dados mais novos.
+  const seqRef = useRef(0);
 
   const refresh = useCallback(async () => {
+    const seq = ++seqRef.current;
     try {
       const d = await loadRef.current();
+      if (seq !== seqRef.current) return;
       setData(d);
       setError(null);
       setUpdatedAt(new Date());
     } catch (e) {
+      if (seq !== seqRef.current) return;
       setError(e instanceof Error ? e.message : "Erro ao carregar");
     }
   }, []);

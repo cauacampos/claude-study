@@ -23,7 +23,18 @@ export interface OrderItem {
   productName: string;
   quantity: number;
   status: string;
+  /** Valor cobrado (0 se cancelado e nos itens de dentro de um combo). */
+  totalCents: number;
+  notes: string | null;
   children: OrderItem[];
+}
+
+export interface OrderTotals {
+  subtotalCents: number;
+  serviceFeeCents: number;
+  deliveryFeeCents: number;
+  discountCents: number;
+  totalCents: number;
 }
 
 export interface Order {
@@ -32,21 +43,83 @@ export interface Order {
   status: OrderStatus;
   tableId: number | null;
   billId: number | null;
+  customerId: number | null;
   customerName: string | null;
+  customerPhone: string | null;
+  deliveryAddress: string | null;
   items: OrderItem[];
-  totals: { totalCents: number };
+  totals: OrderTotals;
   createdAt: string;
+}
+
+/** Parte da conta: uma comanda individual ou o "geral" (pedidos sem comanda). */
+export interface BillPart {
+  tabId: number | null;
+  label: string;
+  customerId: number | null;
+  orderIds: number[];
+  totalCents: number;
+  paidCents: number;
+  remainingCents: number;
 }
 
 export interface Bill {
   id: number;
   tableNumber: number;
   tables: { id: number; number: number; main: boolean }[];
+  status: "aberta" | "paga" | "cancelada" | "unida";
+  customerId: number | null;
   customerName: string | null;
+  serviceFeePercent: number;
   orders: Order[];
   pendingOrderIds: number[];
-  totals: { totalCents: number; paidCents: number; remainingCents: number };
+  parts: BillPart[];
+  totals: {
+    subtotalCents: number;
+    serviceFeeCents: number;
+    discountCents: number;
+    totalCents: number;
+    paidCents: number;
+    remainingCents: number;
+  };
   openedAt: string;
+}
+
+export interface PaymentMethod {
+  code: string;
+  name: string;
+  feePercent: number;
+  /** Dias até o dinheiro cair; null = a data é informada em cada pagamento. */
+  settlementDays: number | null;
+  isCash: boolean;
+  requiresCustomer: boolean;
+  active: boolean;
+}
+
+export interface PaymentInput {
+  method: string;
+  amountCents: number;
+  dueDate?: string;
+}
+
+export interface CashSession {
+  id: number;
+  status: "aberto" | "fechado";
+  openingCents: number;
+  openedAt: string;
+  totals: {
+    byPaymentMethod: Record<string, number>;
+    salesCents: number;
+    expectedCashCents: number;
+    countedCents: number | null;
+    differenceCents: number | null;
+  };
+}
+
+export interface LoyaltyReward {
+  id: number;
+  productName: string;
+  expiresAt: string | null;
 }
 
 export interface RestaurantTable {
