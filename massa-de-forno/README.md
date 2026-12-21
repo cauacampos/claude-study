@@ -3,8 +3,8 @@
 API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardápio, mesas e
 contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
-> Fase atual: **só código**, sem interface visual. A interface e o fluxo de telas serão
-> planejados depois.
+As telas ficam em [`web/`](web/) (React). Já prontas: **login** e **painel**; as outras entram
+aos poucos. Veja [Telas](#telas-web).
 
 ## Stack
 
@@ -41,6 +41,49 @@ usuário de cada perfil: `dono`, `gerente`, `caixa`, `joao` (garçom) e `cozinha
 senha `massa123` — só para desenvolvimento).
 
 Outros comandos: `npm test` (testes), `npm run typecheck` (checagem de tipos).
+
+## Telas (web)
+
+Projeto separado em `web/` (React 19 + Vite + TypeScript), que conversa com a API. Com a API
+rodando (passos acima), em outro terminal:
+
+```bash
+cd massa-de-forno/web
+```
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+Abra `http://localhost:5173` e entre com um usuário do seed (ex.: `dono` / `massa123`).
+O Vite repassa tudo o que começa com `/api` para a API em `http://localhost:3000` (outra
+porta: variável `API_URL`), por isso a API não precisa de CORS.
+
+- **Tema claro e escuro**: botão de lua/sol na barra de cima. A escolha fica salva no
+  navegador; na primeira visita segue o tema do sistema.
+- **Responsivo**: no computador o painel tem a fila de pedidos à direita; em notebook/tablet a
+  fila desce para logo depois dos indicadores; abaixo de 1024 px o menu vira gaveta (☰).
+- **Login**: o token fica no navegador; se a sessão expirar (401), volta para o login.
+- **Painel** (atualiza sozinho a cada 15 s):
+  - indicadores: faturamento de hoje com a variação sobre ontem (só dono/gerente; para os
+    outros, mesas ocupadas), pedidos em andamento (e quantos estão prontos) e aguardando
+    pagamento com o valor a receber (para a cozinha, insumos em falta);
+  - pratos mais pedidos nos últimos 7 dias, com a curva ABC (só dono/gerente; para os outros,
+    o mapa das mesas);
+  - estoque baixo;
+  - fila à direita com busca: **Em andamento** (pedidos abertos, em preparo ou prontos) e
+    **Aguardando pagamento** (contas de mesa com tudo entregue e saldo a pagar, e pedidos de
+    balcão/delivery entregues e não pagos). Código de cada linha: `M3` = mesa 3, `B7` =
+    balcão pedido 7, `D8` = delivery pedido 8.
+- Menu: só aparecem os itens que o perfil pode usar. As telas além do painel ainda mostram
+  "Esta tela ainda vai ser feita".
+
+Comandos em `web/`: `npm run dev`, `npm run build` (gera `dist/`), `npm run preview`
+(serve o `dist/`, com o mesmo repasse para a API) e `npm run typecheck`.
 
 ## Login e permissões
 
