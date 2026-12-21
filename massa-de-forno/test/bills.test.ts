@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { setup } from "./helpers.js";
 import { addDays, today } from "../src/shared/dates.js";
 
-/** Leva o pedido até "entregue" (aberto -> em_preparo -> pronto -> entregue). */
+/** Leva o pedido até "entregue": envia à cozinha (na fila) -> em preparo -> pronto -> entregue. */
 function deliver(s: ReturnType<typeof setup>["s"], orderId: number) {
+  s.orders.send(orderId);
   s.orders.advance(orderId);
   s.orders.advance(orderId);
   return s.orders.advance(orderId);

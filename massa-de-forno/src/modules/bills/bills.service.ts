@@ -174,11 +174,11 @@ export class BillsService {
       }
       if (!nothingToPay) assertPaymentsMatch(d.payments, bill.totals.totalCents, bill.customerName);
 
-      const delivered = bill.orders.filter((o) => o.status === "entregue").map((o) => o.id);
-      const markClosed = this.db.prepare(
-        "UPDATE orders SET status = 'fechado', closed_at = ?, updated_at = ? WHERE id = ?",
-      );
-      for (const orderId of delivered) markClosed.run(now, now, orderId);
+      for (const o of bill.orders) {
+        if (o.status === "entregue") this.deps.orders.markClosed(o.id, now);
+        // Pedido aberto sem nenhum item (lançado por engano): é cancelado junto.
+        else if (o.status === "aberto" && o.items.length === 0) this.deps.orders.markCanceled(o.id, "Pedido vazio", now);
+      }
 
       this.db
         .prepare("UPDATE table_bills SET status = ?, closed_at = ? WHERE id = ?")
@@ -220,7 +220,10 @@ export class BillsService {
       notes: r.notes,
       openedBy: r.opened_by,
       orders,
-      pendingOrderIds: valid.filter((o) => o.status !== "entregue" && o.status !== "fechado").map((o) => o.id),
+      // Pedidos com algum item ainda não entregue (pedido vazio não conta).
+      pendingOrderIds: valid
+        .filter((o) => o.items.length > 0 && o.status !== "entregue" && o.status !== "fechado")
+        .map((o) => o.id),
       totals: {
         subtotalCents,
         serviceFeeCents,

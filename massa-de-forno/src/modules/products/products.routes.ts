@@ -27,5 +27,9 @@ export function productsRoutes(service: ProductsService): Router {
   r.put("/:id/recipe", allow(ADMIN), (req, res) => {
     res.json(service.setRecipe(idParam.parse(req.params.id), req.body));
   });
+  // Substitui os grupos de escolha de um combo
+  r.put("/:id/combo", allow(ADMIN), (req, res) => {
+    res.json(service.setComboGroups(idParam.parse(req.params.id), req.body));
+  });
   return r;
 }

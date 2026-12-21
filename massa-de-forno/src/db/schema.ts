@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS products (
   name         TEXT    NOT NULL UNIQUE,
   description  TEXT,
   category     TEXT    NOT NULL,
+  kind         TEXT    NOT NULL DEFAULT 'simples' CHECK (kind IN ('simples','combo')),
+  sector       TEXT    NOT NULL DEFAULT 'cozinha', -- onde é preparado: cozinha, bar, sobremesas...
   price_cents  INTEGER NOT NULL CHECK (price_cents >= 0),
   active       INTEGER NOT NULL DEFAULT 1,
   created_at   TEXT    NOT NULL,
@@ -86,6 +88,23 @@ CREATE TABLE IF NOT EXISTS product_ingredients (
   ingredient_id  INTEGER NOT NULL REFERENCES ingredients(id),
   quantity       REAL    NOT NULL CHECK (quantity > 0),
   PRIMARY KEY (product_id, ingredient_id)
+);
+
+-- Combos: grupos de escolha. Ex.: "Combo Executivo" = grupo "Prato" (escolha 1)
+-- + grupo "Bebida" (escolha 1). Cada opção pode ter acréscimo no preço.
+CREATE TABLE IF NOT EXISTS combo_groups (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  combo_id         INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  name             TEXT    NOT NULL,
+  choose_quantity  INTEGER NOT NULL CHECK (choose_quantity > 0),
+  position         INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS combo_options (
+  group_id           INTEGER NOT NULL REFERENCES combo_groups(id) ON DELETE CASCADE,
+  product_id         INTEGER NOT NULL REFERENCES products(id),
+  extra_price_cents  INTEGER NOT NULL DEFAULT 0 CHECK (extra_price_cents >= 0),
+  PRIMARY KEY (group_id, product_id)
 );
 
 -- ---------------------------------------------------------------------------
@@ -142,15 +161,29 @@ CREATE TABLE IF NOT EXISTS orders (
   closed_at            TEXT
 );
 
+-- Cada item tem seu próprio status de preparo e a hora de cada etapa.
+-- Combo: o item "pai" carrega o preço; as escolhas viram itens "filhos"
+-- (parent_item_id) com preço 0, que são os que a cozinha prepara.
 CREATE TABLE IF NOT EXISTS order_items (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
   order_id          INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   product_id        INTEGER NOT NULL REFERENCES products(id),
+  parent_item_id    INTEGER REFERENCES order_items(id) ON DELETE CASCADE,
+  combo_group_id    INTEGER REFERENCES combo_groups(id),
   quantity          INTEGER NOT NULL CHECK (quantity > 0),
   unit_price_cents  INTEGER NOT NULL, -- "foto" do preço no momento do pedido
   notes             TEXT,             -- ex.: "sem cebola"
+  status            TEXT    NOT NULL DEFAULT 'pendente'
+                    CHECK (status IN ('pendente','na_fila','em_preparo','pronto','entregue','cancelado')),
+  send_batch        INTEGER,          -- nº do envio para a cozinha (comanda 1, 2, 3...)
   stock_consumed    INTEGER NOT NULL DEFAULT 0, -- 1 = insumos já baixados do estoque
-  created_at        TEXT    NOT NULL
+  cancel_reason     TEXT,
+  created_at        TEXT    NOT NULL,
+  sent_at           TEXT,             -- enviado para a cozinha (entrou na fila)
+  started_at        TEXT,             -- começou a ser preparado
+  ready_at          TEXT,             -- ficou pronto
+  delivered_at      TEXT,             -- entregue ao cliente
+  canceled_at       TEXT
 );
 
 -- ---------------------------------------------------------------------------
@@ -192,6 +225,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_status       ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_bill         ON orders(bill_id);
 CREATE INDEX IF NOT EXISTS idx_bills_table         ON table_bills(table_id, status);
 CREATE INDEX IF NOT EXISTS idx_order_items_order   ON order_items(order_id);
+CREATE INDEX IF NOT EXISTS idx_order_items_status  ON order_items(status);
 CREATE INDEX IF NOT EXISTS idx_movements_ingredient ON ingredient_movements(ingredient_id);
 CREATE INDEX IF NOT EXISTS idx_payables_due        ON payables(status, due_date);
 CREATE INDEX IF NOT EXISTS idx_receivables_due     ON receivables(status, due_date);

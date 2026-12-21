@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
-import { nowIso } from "../../shared/dates.js";
+import { formatLocalDateTime, minutesBetween, nowIso } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
 import type { IngredientsService } from "../ingredients/ingredients.service.js";
 import type { ProductsService } from "../products/products.service.js";
@@ -22,27 +22,50 @@ export type OrderType = (typeof ORDER_TYPES)[number];
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 /**
- * Fluxo da cozinha/atendimento:
- *   aberto -> em_preparo -> pronto -> entregue
- * "entregue" = pedido concluído (chegou à mesa/cliente).
- * "fechado" = pago. "cancelado" tem endpoint próprio: /cancel.
+ * STATUS POR ITEM (o que a cozinha controla):
+ *   pendente -> na_fila -> em_preparo -> pronto -> entregue   (ou cancelado)
+ * - pendente:   lançado pelo garçom, ainda não enviado à cozinha
+ * - na_fila:    enviado à cozinha (POST /orders/:id/send), aguardando começar
+ * - em_preparo: a cozinha começou a preparar
+ * - pronto:     pronto para servir/retirar
+ * - entregue:   chegou ao cliente
+ * Cada passagem grava a hora (sent_at, started_at, ready_at, delivered_at),
+ * o que permite medir o tempo de fila, de preparo e de espera para servir.
+ *
+ * STATUS DO PEDIDO: calculado a partir dos itens —
+ *   aberto (tem item pendente) | em_preparo (algo na fila ou preparando)
+ *   | pronto (tudo pronto ou entregue) | entregue (tudo entregue);
+ * mais os finais "fechado" (pago) e "cancelado".
  *
  * Como cada tipo é pago:
- * - mesa: o pedido NÃO é pago sozinho. Ele fica na conta da mesa (bills), que
- *   junta todos os pedidos; ao pagar a conta, os pedidos viram "fechado" e a
- *   mesa é liberada. O cliente pode continuar pedindo enquanto a conta está aberta.
- * - balcão e delivery: cada pedido é pago com /close.
- * Para delivery, "entregue" significa que o pedido chegou ao cliente — a
- * entrega em si é feita por fora do sistema (motoboy próprio, app parceiro...).
+ * - mesa: o pedido NÃO é pago sozinho; fica na conta da mesa (bills), que é
+ *   paga de uma vez e só então libera a mesa.
+ * - balcão e delivery: cada pedido é pago com /close (pode ser antes de ficar
+ *   pronto; a cozinha continua acompanhando os itens normalmente).
+ * Delivery: o sistema só registra; a entrega em si é feita por fora.
  */
-const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
-  aberto: "em_preparo",
+export const ITEM_STATUSES = ["pendente", "na_fila", "em_preparo", "pronto", "entregue", "cancelado"] as const;
+export type ItemStatus = (typeof ITEM_STATUSES)[number];
+
+const ITEM_FLOW: ItemStatus[] = ["pendente", "na_fila", "em_preparo", "pronto", "entregue"];
+const NEXT_ITEM_STATUS: Partial<Record<ItemStatus, ItemStatus>> = {
+  na_fila: "em_preparo",
   em_preparo: "pronto",
   pronto: "entregue",
+};
+/** Coluna que guarda a hora em que o item ENTROU em cada status. */
+const STATUS_TIME_COLUMN: Partial<Record<ItemStatus, string>> = {
+  na_fila: "sent_at",
+  em_preparo: "started_at",
+  pronto: "ready_at",
+  entregue: "delivered_at",
+  cancelado: "canceled_at",
 };
 
 const FINAL_STATUSES: OrderStatus[] = ["fechado", "cancelado"];
 
+/** Largura da comanda (impressora térmica de 80 mm, fonte padrão). */
+const TICKET_WIDTH = 42;
 
 // ---------------------------------------------------------------------------
 // Validações
@@ -51,6 +74,16 @@ export const orderItemSchema = z.object({
   productId: z.number().int().positive(),
   quantity: z.number().int().positive().default(1),
   notes: z.string().trim().optional(),
+  /** Para combos: uma escolha por unidade pedida em cada grupo. */
+  choices: z
+    .array(
+      z.object({
+        groupId: z.number().int().positive(),
+        productId: z.number().int().positive(),
+        notes: z.string().trim().optional(), // observação só desta escolha (ex.: "sem gelo")
+      }),
+    )
+    .default([]),
 });
 
 export const createOrderSchema = z
@@ -64,6 +97,8 @@ export const createOrderSchema = z
     serviceFeePercent: z.number().min(0).max(100).optional(),
     notes: z.string().trim().optional(),
     items: z.array(orderItemSchema).default([]),
+    /** true = já envia os itens para a cozinha ao criar o pedido. */
+    send: z.boolean().default(false),
   })
   .superRefine((o, ctx) => {
     if (o.type === "mesa" && !o.tableId) {
@@ -106,7 +141,7 @@ export const closeOrderSchema = z.object({
   payments: paymentsSchema.min(1, "Informe ao menos uma forma de pagamento"),
 });
 
-export const cancelOrderSchema = z.object({ reason: z.string().trim().min(1, "Informe o motivo") });
+export const cancelSchema = z.object({ reason: z.string().trim().min(1, "Informe o motivo") });
 
 export const orderFiltersSchema = z.object({
   status: z.enum([...ORDER_STATUSES, "ativos"]).optional(), // "ativos" = não fechados/cancelados
@@ -115,18 +150,49 @@ export const orderFiltersSchema = z.object({
   date: dateOnly.optional(), // dia de criação (YYYY-MM-DD, UTC)
 });
 
+export const kitchenFiltersSchema = z.object({
+  sector: z.string().trim().toLowerCase().optional(),
+  // mostrar também os prontos aguardando entrega (cuidado: na query tudo é texto, "false" não é false)
+  includeReady: z.preprocess((v) => v === undefined || v === true || v === "true", z.boolean()),
+});
+
 // ---------------------------------------------------------------------------
 // Tipos de saída
 // ---------------------------------------------------------------------------
+export interface ItemTimes {
+  createdAt: string;
+  sentAt: string | null;
+  startedAt: string | null;
+  readyAt: string | null;
+  deliveredAt: string | null;
+  canceledAt: string | null;
+  /** Minutos em cada etapa (null se a etapa ainda não terminou). */
+  queueMinutes: number | null; // na fila: enviado -> começou
+  prepMinutes: number | null; // preparo: começou -> pronto
+  waitDeliveryMinutes: number | null; // pronto -> entregue
+  totalMinutes: number | null; // enviado -> entregue
+}
+
 export interface OrderItem {
   id: number;
   productId: number;
   productName: string;
+  sector: string;
   quantity: number;
   unitPriceCents: number;
+  /** Valor cobrado (0 se cancelado; 0 nos itens de dentro de um combo). */
   totalCents: number;
   notes: string | null;
+  status: ItemStatus;
+  sendBatch: number | null;
   stockConsumed: boolean;
+  cancelReason: string | null;
+  /** Combo: item pai e nome do grupo de escolha. */
+  parentItemId: number | null;
+  comboGroupName: string | null;
+  /** Combo: as escolhas (cada uma com seu status na cozinha). */
+  children: OrderItem[];
+  times: ItemTimes;
 }
 
 export interface OrderTotals {
@@ -150,11 +216,39 @@ export interface Order {
   notes: string | null;
   cancelReason: string | null;
   createdBy: number | null;
+  /** Itens de primeiro nível; combos trazem as escolhas em `children`. */
   items: OrderItem[];
   totals: OrderTotals;
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
+}
+
+/** Comanda de um setor, pronta para imprimir. */
+export interface Ticket {
+  orderId: number;
+  sendBatch: number;
+  sector: string;
+  text: string;
+}
+
+export interface KitchenEntry {
+  itemId: number;
+  orderId: number;
+  orderType: OrderType;
+  tableNumber: number | null;
+  customerName: string | null;
+  productName: string;
+  comboName: string | null;
+  quantity: number;
+  notes: string | null;
+  sector: string;
+  status: ItemStatus;
+  sendBatch: number | null;
+  sentAt: string;
+  /** Minutos desde que foi enviado e desde que entrou no status atual. */
+  minutesSinceSent: number;
+  minutesInStatus: number;
 }
 
 type Row = Record<string, any>;
@@ -235,7 +329,9 @@ export class OrdersService {
           now,
         );
       const id = Number(lastInsertRowid);
-      for (const item of d.items) this.insertItem(id, item, false);
+      for (const item of d.items) this.insertItem(id, item);
+      if (d.send && d.items.length) this.sendPending(id);
+      this.recalcStatus(id);
       return this.get(id);
     });
   }
@@ -269,56 +365,129 @@ export class OrdersService {
     return this.get(id);
   }
 
-  /**
-   * Adiciona um item. Se o pedido já foi para a cozinha, o item é baixado do
-   * estoque na hora e o pedido volta para "em_preparo" (a cozinha tem algo novo).
-   */
+  /** Adiciona um item (fica "pendente" até ser enviado à cozinha com /send). */
   addItem(orderId: number, input: z.input<typeof orderItemSchema>): Order {
     const item = orderItemSchema.parse(input);
     return transaction(this.db, () => {
-      const o = this.assertActive(orderId);
-      const sentToKitchen = o.status !== "aberto";
-      this.insertItem(orderId, item, sentToKitchen);
-      if (sentToKitchen && o.status !== "em_preparo") this.writeStatus(orderId, "em_preparo");
-      else this.touch(orderId);
+      this.assertActive(orderId);
+      this.insertItem(orderId, item);
+      this.recalcStatus(orderId);
       return this.get(orderId);
     });
   }
 
-  /** Remove um item ainda não preparado (antes de ir para a cozinha). */
+  /** Remove um item que ainda não foi para a cozinha (status "pendente"). */
   removeItem(orderId: number, itemId: number): Order {
     return transaction(this.db, () => {
-      const o = this.assertActive(orderId);
-      const item = o.items.find((i) => i.id === itemId);
-      if (!item) throw new NotFoundError("Item", itemId);
-      if (item.stockConsumed) {
-        throw new ConflictError("Item já foi para a cozinha; não pode ser removido (registre um desconto se necessário)");
+      this.assertActive(orderId);
+      const item = this.getItemRow(orderId, itemId);
+      if (item.parent_item_id) throw new AppError("Item faz parte de um combo; remova o combo inteiro");
+      if (item.status !== "pendente") {
+        throw new ConflictError("Item já foi para a cozinha; não pode ser removido (um gerente pode cancelá-lo)");
       }
-      this.db.prepare("DELETE FROM order_items WHERE id = ?").run(itemId);
-      this.touch(orderId);
+      this.db.prepare("DELETE FROM order_items WHERE id = ? OR parent_item_id = ?").run(itemId, itemId);
+      this.recalcStatus(orderId);
       return this.get(orderId);
     });
   }
 
-  /** Avança o pedido para o próximo status do fluxo (aberto -> em_preparo -> pronto -> entregue). */
+  /**
+   * Envia os itens pendentes para a cozinha: viram "na_fila", ganham o número
+   * do envio (comanda) e os insumos são baixados do estoque.
+   * Devolve as comandas por setor, prontas para imprimir.
+   */
+  send(orderId: number): { order: Order; sendBatch: number; tickets: Ticket[] } {
+    return transaction(this.db, () => {
+      const o = this.get(orderId);
+      if (o.status === "cancelado") throw new ConflictError(`Pedido #${orderId} está cancelado`);
+      const batch = this.sendPending(orderId);
+      if (batch === null) throw new AppError("Não há itens pendentes para enviar à cozinha");
+      this.recalcStatus(orderId);
+      return { order: this.get(orderId), sendBatch: batch, tickets: this.tickets(orderId, batch) };
+    });
+  }
+
+  /** Avança UM item da cozinha (na_fila -> em_preparo -> pronto -> entregue). */
+  advanceItem(orderId: number, itemId: number): Order {
+    return transaction(this.db, () => {
+      this.assertNotCanceled(orderId);
+      const item = this.getItemRow(orderId, itemId);
+      if (this.hasChildren(itemId)) {
+        throw new AppError("Combo: avance cada item escolhido (eles são preparados separadamente)");
+      }
+      const status = item.status as ItemStatus;
+      if (status === "pendente") throw new ConflictError("Item ainda não foi enviado à cozinha (POST /orders/:id/send)");
+      const next = NEXT_ITEM_STATUS[status];
+      if (!next) throw new ConflictError(`Item ${itemId} está "${status}" e não tem próximo passo`);
+      this.setItemStatus(itemId, next);
+      this.recalcStatus(orderId);
+      return this.get(orderId);
+    });
+  }
+
+  /** Garçom serve tudo o que está pronto: itens "pronto" viram "entregue". */
+  deliver(orderId: number): Order {
+    return transaction(this.db, () => {
+      this.assertNotCanceled(orderId);
+      const ready = this.leafRows(orderId).filter((i) => i.status === "pronto");
+      if (!ready.length) throw new ConflictError("Nenhum item pronto para entregar");
+      for (const i of ready) this.setItemStatus(i.id, "entregue");
+      this.recalcStatus(orderId);
+      return this.get(orderId);
+    });
+  }
+
+  /**
+   * Atalho para avançar o pedido inteiro um passo:
+   * - se há itens pendentes, envia para a cozinha;
+   * - senão, cada item na fila/em preparo/pronto avança uma etapa.
+   */
   advance(orderId: number): Order {
     return transaction(this.db, () => {
-      const o = this.assertActive(orderId);
-      const next = NEXT_STATUS[o.status];
-      if (!next) throw new ConflictError(`Pedido #${orderId} está "${o.status}" e não tem próximo passo; use /close`);
-      if (next === "em_preparo") {
-        if (o.items.length === 0) throw new AppError("Pedido sem itens não pode ir para a cozinha");
-        this.consumeStock(o);
+      const o = this.assertNotCanceled(orderId);
+      const leaves = this.leafRows(orderId);
+      if (!leaves.length) throw new AppError("Pedido sem itens não pode ir para a cozinha");
+      if (leaves.some((i) => i.status === "pendente")) {
+        this.sendPending(orderId);
+      } else {
+        const movable = leaves.filter((i) => NEXT_ITEM_STATUS[i.status as ItemStatus]);
+        if (!movable.length) {
+          throw new ConflictError(`Pedido #${orderId} está "${o.status}" e não tem próximo passo`);
+        }
+        for (const i of movable) this.setItemStatus(i.id, NEXT_ITEM_STATUS[i.status as ItemStatus]!);
       }
-      this.writeStatus(orderId, next);
+      this.recalcStatus(orderId);
+      return this.get(orderId);
+    });
+  }
+
+  /**
+   * Cancela um item (inclusive já enviado à cozinha). Ele deixa de ser cobrado;
+   * insumos já usados não voltam ao estoque (desperdício). Combo cancela inteiro.
+   */
+  cancelItem(orderId: number, itemId: number, input: z.input<typeof cancelSchema>): Order {
+    const { reason } = cancelSchema.parse(input);
+    return transaction(this.db, () => {
+      this.assertActive(orderId);
+      const item = this.getItemRow(orderId, itemId);
+      if (item.parent_item_id) throw new AppError("Item faz parte de um combo; cancele o combo inteiro");
+      if (item.status === "cancelado") throw new ConflictError(`Item ${itemId} já está cancelado`);
+      const now = nowIso();
+      this.db
+        .prepare(
+          `UPDATE order_items SET status = 'cancelado', cancel_reason = ?, canceled_at = ?
+           WHERE (id = ? OR parent_item_id = ?) AND status != 'cancelado'`,
+        )
+        .run(reason, now, itemId, itemId);
+      this.recalcStatus(orderId);
       return this.get(orderId);
     });
   }
 
   /**
    * Fecha (recebe) um pedido de balcão/delivery: aplica desconto, valida que os
-   * pagamentos somam o total, baixa o estoque pendente e gera as contas a receber.
-   * Pedidos de mesa são pagos pela conta da mesa (BillsService.close).
+   * pagamentos somam o total, envia à cozinha o que estiver pendente e gera as
+   * contas a receber. Pedidos de mesa são pagos pela conta da mesa (BillsService).
    */
   close(orderId: number, input: z.input<typeof closeOrderSchema>): { order: Order; receivables: Receivable[] } {
     const d = closeOrderSchema.parse(input);
@@ -329,7 +498,7 @@ export class OrdersService {
           `Pedido #${orderId} é da mesa: ele é pago junto com a conta da mesa (POST /bills/${o.billId}/close)`,
         );
       }
-      if (o.items.length === 0) throw new AppError("Pedido sem itens não pode ser fechado; cancele-o");
+      if (o.totals.subtotalCents === 0) throw new AppError("Pedido sem itens não pode ser fechado; cancele-o");
       if (d.discountCents !== undefined) {
         this.db.prepare("UPDATE orders SET discount_cents = ? WHERE id = ?").run(d.discountCents, orderId);
         o = this.get(orderId);
@@ -338,7 +507,8 @@ export class OrdersService {
 
       assertPaymentsMatch(d.payments, o.totals.totalCents, o.customerName);
 
-      this.consumeStock(o);
+      // Pagou no balcão: o que ainda não foi para a cozinha vai agora.
+      this.sendPending(orderId);
       const now = nowIso();
       this.db
         .prepare("UPDATE orders SET status = 'fechado', closed_at = ?, updated_at = ? WHERE id = ?")
@@ -359,14 +529,20 @@ export class OrdersService {
   }
 
   /**
-   * Cancela o pedido. Insumos já usados na cozinha NÃO voltam ao estoque (desperdício).
-   * Na mesa, cancelar um pedido não libera a mesa: ela continua com a conta aberta.
+   * Cancela o pedido e todos os seus itens. Insumos já usados NÃO voltam ao
+   * estoque. Na mesa, cancelar um pedido não libera a mesa.
    */
-  cancel(orderId: number, input: z.input<typeof cancelOrderSchema>): Order {
-    const { reason } = cancelOrderSchema.parse(input);
+  cancel(orderId: number, input: z.input<typeof cancelSchema>): Order {
+    const { reason } = cancelSchema.parse(input);
     return transaction(this.db, () => {
       this.assertActive(orderId);
       const now = nowIso();
+      this.db
+        .prepare(
+          `UPDATE order_items SET status = 'cancelado', cancel_reason = ?, canceled_at = ?
+           WHERE order_id = ? AND status != 'cancelado'`,
+        )
+        .run(reason, now, orderId);
       this.db
         .prepare("UPDATE orders SET status = 'cancelado', cancel_reason = ?, closed_at = ?, updated_at = ? WHERE id = ?")
         .run(reason, now, now, orderId);
@@ -374,26 +550,208 @@ export class OrdersService {
     });
   }
 
+  /** Uso interno (conta da mesa): marca um pedido como pago/fechado. */
+  markClosed(orderId: number, closedAt: string): void {
+    this.db.prepare("UPDATE orders SET status = 'fechado', closed_at = ?, updated_at = ? WHERE id = ?").run(closedAt, closedAt, orderId);
+  }
+
+  /** Uso interno (conta da mesa): pedido vazio vira cancelado ao fechar a conta. */
+  markCanceled(orderId: number, reason: string, at: string): void {
+    this.db
+      .prepare("UPDATE orders SET status = 'cancelado', cancel_reason = ?, closed_at = ?, updated_at = ? WHERE id = ?")
+      .run(reason, at, at, orderId);
+  }
+
+  // -------------------------------------------------------------------------
+  // Cozinha: fila e comandas
+  // -------------------------------------------------------------------------
+
+  /** Fila da cozinha: itens enviados e ainda não entregues, do mais antigo ao mais novo. */
+  kitchenQueue(input: { sector?: string; includeReady?: boolean | string } = {}): KitchenEntry[] {
+    const f = kitchenFiltersSchema.parse(input);
+    const statuses = f.includeReady ? ["na_fila", "em_preparo", "pronto"] : ["na_fila", "em_preparo"];
+    const params: string[] = [...statuses];
+    let sectorFilter = "";
+    if (f.sector) {
+      sectorFilter = "AND p.sector = ?";
+      params.push(f.sector);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT oi.*, p.name AS product_name, p.sector, o.type AS order_type, o.customer_name,
+                t.number AS table_number, cp.name AS combo_name
+         FROM order_items oi
+         JOIN orders o ON o.id = oi.order_id
+         JOIN products p ON p.id = oi.product_id
+         LEFT JOIN tables t ON t.id = o.table_id
+         LEFT JOIN order_items parent ON parent.id = oi.parent_item_id
+         LEFT JOIN products cp ON cp.id = parent.product_id
+         WHERE oi.status IN (${statuses.map(() => "?").join(",")}) AND o.status != 'cancelado'
+           AND NOT EXISTS (SELECT 1 FROM order_items c WHERE c.parent_item_id = oi.id)
+           ${sectorFilter}
+         ORDER BY oi.sent_at, oi.id`,
+      )
+      .all(...params) as Row[];
+    return rows.map((r) => {
+      const statusSince = r[STATUS_TIME_COLUMN[r.status as ItemStatus]!] ?? r.sent_at;
+      return {
+        itemId: r.id,
+        orderId: r.order_id,
+        orderType: r.order_type,
+        tableNumber: r.table_number ?? null,
+        customerName: r.customer_name,
+        productName: r.product_name,
+        comboName: r.combo_name ?? null,
+        quantity: r.quantity,
+        notes: r.notes,
+        sector: r.sector,
+        status: r.status,
+        sendBatch: r.send_batch,
+        sentAt: r.sent_at,
+        minutesSinceSent: minutesBetween(r.sent_at),
+        minutesInStatus: minutesBetween(statusSince),
+      };
+    });
+  }
+
+  /**
+   * Comandas de um envio, uma por setor (cozinha, bar...), em texto para
+   * impressora térmica. Sem `batch`, usa o último envio do pedido.
+   */
+  tickets(orderId: number, batch?: number): Ticket[] {
+    const order = this.db
+      .prepare(
+        `SELECT o.*, t.number AS table_number, u.name AS waiter_name FROM orders o
+         LEFT JOIN tables t ON t.id = o.table_id LEFT JOIN users u ON u.id = o.created_by WHERE o.id = ?`,
+      )
+      .get(orderId) as Row | undefined;
+    if (!order) throw new NotFoundError("Pedido", orderId);
+    const sendBatch =
+      batch ??
+      ((this.db.prepare("SELECT MAX(send_batch) AS b FROM order_items WHERE order_id = ?").get(orderId) as Row).b as
+        | number
+        | null);
+    if (!sendBatch) throw new AppError("Este pedido ainda não foi enviado à cozinha");
+
+    const items = this.db
+      .prepare(
+        `SELECT oi.*, p.name AS product_name, p.sector, cp.name AS combo_name FROM order_items oi
+         JOIN products p ON p.id = oi.product_id
+         LEFT JOIN order_items parent ON parent.id = oi.parent_item_id
+         LEFT JOIN products cp ON cp.id = parent.product_id
+         WHERE oi.order_id = ? AND oi.send_batch = ?
+           AND NOT EXISTS (SELECT 1 FROM order_items c WHERE c.parent_item_id = oi.id)
+         ORDER BY oi.id`,
+      )
+      .all(orderId, sendBatch) as Row[];
+    if (!items.length) throw new NotFoundError("Envio", sendBatch);
+
+    const bySector = new Map<string, Row[]>();
+    for (const i of items) bySector.set(i.sector, [...(bySector.get(i.sector) ?? []), i]);
+
+    const sentAt = items[0]!.sent_at as string;
+    const where =
+      order.type === "mesa"
+        ? `MESA ${order.table_number}`
+        : order.type === "delivery"
+          ? "DELIVERY"
+          : "BALCAO";
+    return [...bySector.entries()].map(([sector, rows]) => {
+      const lines = [
+        "=".repeat(TICKET_WIDTH),
+        center(`MASSA DE FORNO - ${sector.toUpperCase()}`),
+        "=".repeat(TICKET_WIDTH),
+        spread(`Pedido #${orderId}  ${where}`, `Envio ${sendBatch}`),
+        spread(formatLocalDateTime(sentAt), order.waiter_name ? `Atend.: ${order.waiter_name}` : ""),
+      ];
+      if (order.customer_name) lines.push(`Cliente: ${order.customer_name}`);
+      lines.push("-".repeat(TICKET_WIDTH));
+      for (const r of rows) {
+        lines.push(...wrap(`${r.quantity}x ${r.product_name}`));
+        if (r.combo_name) lines.push(`   (combo: ${r.combo_name})`);
+        if (r.status === "cancelado") lines.push("   *** CANCELADO ***");
+        if (r.notes) lines.push(...wrap(`   >> ${r.notes}`));
+      }
+      if (order.notes) {
+        lines.push("-".repeat(TICKET_WIDTH));
+        lines.push(...wrap(`Obs.: ${order.notes}`));
+      }
+      lines.push("=".repeat(TICKET_WIDTH));
+      return { orderId, sendBatch, sector, text: lines.join("\n") + "\n" };
+    });
+  }
+
   // -------------------------------------------------------------------------
   // Auxiliares
   // -------------------------------------------------------------------------
-  private insertItem(orderId: number, item: z.infer<typeof orderItemSchema>, consumeNow: boolean): void {
+
+  /** Insere um item; se for combo, valida as escolhas e cria os itens filhos. */
+  private insertItem(orderId: number, item: z.infer<typeof orderItemSchema>): void {
     const product = this.deps.products.get(item.productId);
     if (!product.active) throw new AppError(`Produto "${product.name}" está fora do cardápio`);
-    const { lastInsertRowid } = this.db
-      .prepare(
-        `INSERT INTO order_items (order_id, product_id, quantity, unit_price_cents, notes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(orderId, product.id, item.quantity, product.priceCents, item.notes ?? null, nowIso());
-    if (consumeNow) this.consumeItem(orderId, Number(lastInsertRowid), product.id, item.quantity);
+    if (product.kind === "simples" && item.choices.length) {
+      throw new AppError(`"${product.name}" não é combo; não tem escolhas`);
+    }
+
+    let unitPrice = product.priceCents;
+    const children: { productId: number; groupId: number; quantity: number; notes: string | null }[] = [];
+    if (product.kind === "combo") {
+      for (const group of product.comboGroups) {
+        const chosen = item.choices.filter((c) => c.groupId === group.id);
+        if (chosen.length !== group.chooseQuantity) {
+          throw new AppError(
+            `Combo "${product.name}": escolha ${group.chooseQuantity} opção(ões) em "${group.name}" (veio ${chosen.length})`,
+          );
+        }
+        for (const c of chosen) {
+          const option = group.options.find((o) => o.productId === c.productId);
+          if (!option) throw new AppError(`Produto ${c.productId} não é opção de "${group.name}" no combo "${product.name}"`);
+          const chosenProduct = this.deps.products.get(c.productId);
+          if (!chosenProduct.active) throw new AppError(`Produto "${chosenProduct.name}" está fora do cardápio`);
+          unitPrice += option.extraPriceCents;
+          // A observação da escolha vale para ela; sem ela, vale a observação do combo.
+          const notes = c.notes ?? item.notes ?? null;
+          const same = children.find((x) => x.productId === c.productId && x.groupId === group.id && x.notes === notes);
+          if (same) same.quantity += item.quantity;
+          else children.push({ productId: c.productId, groupId: group.id, quantity: item.quantity, notes });
+        }
+      }
+      const known = new Set(product.comboGroups.map((g) => g.id));
+      const unknown = item.choices.find((c) => !known.has(c.groupId));
+      if (unknown) throw new AppError(`Grupo ${unknown.groupId} não pertence ao combo "${product.name}"`);
+    }
+
+    const now = nowIso();
+    const insert = this.db.prepare(
+      `INSERT INTO order_items (order_id, product_id, parent_item_id, combo_group_id, quantity, unit_price_cents, notes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const parentId = Number(
+      insert.run(orderId, product.id, null, null, item.quantity, unitPrice, item.notes ?? null, now).lastInsertRowid,
+    );
+    for (const c of children) {
+      insert.run(orderId, c.productId, parentId, c.groupId, c.quantity, 0, c.notes, now);
+    }
   }
 
-  /** Baixa do estoque todos os itens do pedido que ainda não foram baixados. */
-  private consumeStock(order: Order): void {
-    for (const item of order.items) {
-      if (!item.stockConsumed) this.consumeItem(order.id, item.id, item.productId, item.quantity);
+  /** Envia itens pendentes (folhas) para a fila; devolve o nº do envio, ou null se não havia nada. */
+  private sendPending(orderId: number): number | null {
+    const pending = this.leafRows(orderId).filter((i) => i.status === "pendente");
+    if (!pending.length) return null;
+    const { b } = this.db
+      .prepare("SELECT COALESCE(MAX(send_batch), 0) + 1 AS b FROM order_items WHERE order_id = ?")
+      .get(orderId) as Row;
+    const now = nowIso();
+    const parents = new Set<number>();
+    for (const i of pending) {
+      this.consumeItem(orderId, i.id, i.product_id, i.quantity);
+      this.db.prepare("UPDATE order_items SET status = 'na_fila', sent_at = ?, send_batch = ? WHERE id = ?").run(now, b, i.id);
+      if (i.parent_item_id) parents.add(i.parent_item_id);
     }
+    for (const p of parents) {
+      this.db.prepare("UPDATE order_items SET send_batch = ?, sent_at = ? WHERE id = ?").run(b, now, p);
+    }
+    return b;
   }
 
   private consumeItem(orderId: number, itemId: number, productId: number, quantity: number): void {
@@ -403,40 +761,92 @@ export class OrdersService {
     this.db.prepare("UPDATE order_items SET stock_consumed = 1 WHERE id = ?").run(itemId);
   }
 
+  private setItemStatus(itemId: number, status: ItemStatus): void {
+    const column = STATUS_TIME_COLUMN[status];
+    this.db.prepare(`UPDATE order_items SET status = ?${column ? `, ${column} = ?` : ""} WHERE id = ?`).run(
+      ...(column ? [status, nowIso(), itemId] : [status, itemId]),
+    );
+  }
+
+  /**
+   * Recalcula o status dos combos (a partir das escolhas) e do pedido (a partir
+   * dos itens). Pedido fechado/cancelado não muda. Se todos os itens foram
+   * cancelados, o pedido também é cancelado.
+   */
+  private recalcStatus(orderId: number): void {
+    const parents = this.db
+      .prepare("SELECT DISTINCT parent_item_id AS id FROM order_items WHERE order_id = ? AND parent_item_id IS NOT NULL")
+      .all(orderId) as Row[];
+    for (const { id } of parents) {
+      const children = (this.db.prepare("SELECT status FROM order_items WHERE parent_item_id = ?").all(id) as Row[]).map(
+        (c) => c.status as ItemStatus,
+      );
+      this.db.prepare("UPDATE order_items SET status = ? WHERE id = ?").run(comboStatus(children), id);
+    }
+
+    const order = this.db.prepare("SELECT status FROM orders WHERE id = ?").get(orderId) as Row;
+    if (FINAL_STATUSES.includes(order.status)) return;
+    const leaves = this.leafRows(orderId);
+    const valid = leaves.filter((i) => i.status !== "cancelado");
+    if (leaves.length && !valid.length) {
+      const now = nowIso();
+      this.db
+        .prepare("UPDATE orders SET status = 'cancelado', cancel_reason = 'Todos os itens cancelados', closed_at = ?, updated_at = ? WHERE id = ?")
+        .run(now, now, orderId);
+      return;
+    }
+    const status = deriveOrderStatus(valid.map((i) => i.status as ItemStatus));
+    this.db.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").run(status, nowIso(), orderId);
+  }
+
+  /** Itens "folha": os que a cozinha prepara (itens simples e as escolhas de combos). */
+  private leafRows(orderId: number): Row[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM order_items oi WHERE order_id = ?
+         AND NOT EXISTS (SELECT 1 FROM order_items c WHERE c.parent_item_id = oi.id) ORDER BY id`,
+      )
+      .all(orderId) as Row[];
+  }
+
+  private hasChildren(itemId: number): boolean {
+    return !!this.db.prepare("SELECT 1 FROM order_items WHERE parent_item_id = ? LIMIT 1").get(itemId);
+  }
+
+  private getItemRow(orderId: number, itemId: number): Row {
+    const row = this.db.prepare("SELECT * FROM order_items WHERE id = ? AND order_id = ?").get(itemId, orderId) as Row | undefined;
+    if (!row) throw new NotFoundError("Item", itemId);
+    return row;
+  }
+
   private assertActive(id: number): Order {
     const o = this.get(id);
     if (FINAL_STATUSES.includes(o.status)) throw new ConflictError(`Pedido #${id} já está "${o.status}"`);
     return o;
   }
 
-  private writeStatus(id: number, status: OrderStatus): void {
-    this.db.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").run(status, nowIso(), id);
-  }
-
-  private touch(id: number): void {
-    this.db.prepare("UPDATE orders SET updated_at = ? WHERE id = ?").run(nowIso(), id);
+  /** Cozinha pode continuar preparando um pedido já pago (balcão), mas não um cancelado. */
+  private assertNotCanceled(id: number): Order {
+    const o = this.get(id);
+    if (o.status === "cancelado") throw new ConflictError(`Pedido #${id} já está "cancelado"`);
+    return o;
   }
 
   private toOrder(r: Row): Order {
-    const items = (
-      this.db
-        .prepare(
-          `SELECT oi.*, p.name AS product_name FROM order_items oi
-           JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ? ORDER BY oi.id`,
-        )
-        .all(r.id) as Row[]
-    ).map(
-      (i): OrderItem => ({
-        id: i.id,
-        productId: i.product_id,
-        productName: i.product_name,
-        quantity: i.quantity,
-        unitPriceCents: i.unit_price_cents,
-        totalCents: i.quantity * i.unit_price_cents,
-        notes: i.notes,
-        stockConsumed: i.stock_consumed === 1,
-      }),
-    );
+    const rows = this.db
+      .prepare(
+        `SELECT oi.*, p.name AS product_name, p.sector, g.name AS group_name FROM order_items oi
+         JOIN products p ON p.id = oi.product_id
+         LEFT JOIN combo_groups g ON g.id = oi.combo_group_id
+         WHERE oi.order_id = ? ORDER BY oi.id`,
+      )
+      .all(r.id) as Row[];
+    const childrenOf = new Map<number, Row[]>();
+    for (const row of rows) {
+      if (row.parent_item_id) childrenOf.set(row.parent_item_id, [...(childrenOf.get(row.parent_item_id) ?? []), row]);
+    }
+    const items = rows.filter((row) => !row.parent_item_id).map((row) => toItem(row, childrenOf.get(row.id) ?? []));
+
     const subtotalCents = items.reduce((s, i) => s + i.totalCents, 0);
     const serviceFeeCents = Math.round((subtotalCents * r.service_fee_percent) / 100);
     const totals: OrderTotals = {
@@ -466,4 +876,86 @@ export class OrdersService {
       closedAt: r.closed_at,
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Funções puras (sem banco) — fáceis de testar e entender
+// ---------------------------------------------------------------------------
+
+/** Status do pedido a partir dos status dos itens válidos (não cancelados). */
+export function deriveOrderStatus(statuses: ItemStatus[]): OrderStatus {
+  if (!statuses.length || statuses.includes("pendente")) return "aberto";
+  if (statuses.some((s) => s === "na_fila" || s === "em_preparo")) return "em_preparo";
+  if (statuses.includes("pronto")) return "pronto";
+  return "entregue";
+}
+
+/** Combo: o status é o da escolha mais "atrasada" (ignorando as canceladas). */
+export function comboStatus(children: ItemStatus[]): ItemStatus {
+  const valid = children.filter((c) => c !== "cancelado");
+  if (!valid.length) return "cancelado";
+  return ITEM_FLOW[Math.min(...valid.map((c) => ITEM_FLOW.indexOf(c)))]!;
+}
+
+function toItem(row: Row, childRows: Row[]): OrderItem {
+  const children = childRows.map((c) => toItem(c, []));
+  const status: ItemStatus = row.status;
+  const span = (a: string | null, b: string | null) => (a && b ? minutesBetween(a, b) : null);
+  return {
+    id: row.id,
+    productId: row.product_id,
+    productName: row.product_name,
+    sector: row.sector,
+    quantity: row.quantity,
+    unitPriceCents: row.unit_price_cents,
+    totalCents: status === "cancelado" ? 0 : row.quantity * row.unit_price_cents,
+    notes: row.notes,
+    status,
+    sendBatch: row.send_batch,
+    stockConsumed: row.stock_consumed === 1,
+    cancelReason: row.cancel_reason,
+    parentItemId: row.parent_item_id,
+    comboGroupName: row.group_name ?? null,
+    children,
+    times: {
+      createdAt: row.created_at,
+      sentAt: row.sent_at,
+      startedAt: row.started_at,
+      readyAt: row.ready_at,
+      deliveredAt: row.delivered_at,
+      canceledAt: row.canceled_at,
+      queueMinutes: span(row.sent_at, row.started_at),
+      prepMinutes: span(row.started_at, row.ready_at),
+      waitDeliveryMinutes: span(row.ready_at, row.delivered_at),
+      totalMinutes: span(row.sent_at, row.delivered_at),
+    },
+  };
+}
+
+function center(text: string): string {
+  const pad = Math.max(0, Math.floor((TICKET_WIDTH - text.length) / 2));
+  return " ".repeat(pad) + text;
+}
+
+/** Texto à esquerda e à direita na mesma linha. */
+function spread(left: string, right: string): string {
+  const space = TICKET_WIDTH - left.length - right.length;
+  return space >= 1 ? left + " ".repeat(space) + right : `${left}\n${right}`;
+}
+
+/** Quebra linhas longas na largura da comanda, mantendo o recuo inicial. */
+export function wrap(text: string, width = TICKET_WIDTH): string[] {
+  const indent = text.match(/^ */)![0];
+  const lines: string[] = [];
+  let line = indent;
+  for (const word of text.trim().split(/ +/)) {
+    if (line.trim() && line.length + 1 + word.length > width) {
+      lines.push(line);
+      line = indent + "  " + word;
+    } else {
+      line = line.trim() ? `${line} ${word}` : line + word;
+    }
+  }
+  if (line.trim()) lines.push(line);
+  return lines;
 }

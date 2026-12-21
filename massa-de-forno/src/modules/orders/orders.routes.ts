@@ -1,7 +1,8 @@
 import { Router } from "express";
+import { z } from "zod";
 import type { OrdersService } from "./orders.service.js";
 import { idParam } from "../../shared/validation.js";
-import { ADMIN, CASHIER, EVERYONE, FLOOR } from "../../shared/auth.js";
+import { ADMIN, CASHIER, EVERYONE, FLOOR, KITCHEN } from "../../shared/auth.js";
 import { allow, assertCanDiscount, currentUser } from "../../http/auth.js";
 
 export function ordersRoutes(service: OrdersService): Router {
@@ -26,9 +27,36 @@ export function ordersRoutes(service: OrdersService): Router {
   r.delete("/:id/items/:itemId", allow(FLOOR), (req, res) => {
     res.json(service.removeItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId)));
   });
-  // Cozinha e salão avançam o preparo
+  // Cancela item já enviado (não cobra; insumo usado não volta): só gerência
+  r.post("/:id/items/:itemId/cancel", allow(ADMIN), (req, res) => {
+    res.json(service.cancelItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId), req.body));
+  });
+  // Cozinha avança um item: na_fila -> em_preparo -> pronto -> entregue
+  r.post("/:id/items/:itemId/advance", allow(EVERYONE), (req, res) => {
+    res.json(service.advanceItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId)));
+  });
+  // Envia os itens pendentes para a cozinha e devolve as comandas por setor
+  r.post("/:id/send", allow(FLOOR), (req, res) => {
+    res.json(service.send(idParam.parse(req.params.id)));
+  });
+  // Garçom serve o que está pronto
+  r.post("/:id/deliver", allow(FLOOR), (req, res) => {
+    res.json(service.deliver(idParam.parse(req.params.id)));
+  });
+  // Atalho: avança o pedido inteiro um passo (envia pendentes ou avança todos os itens)
   r.post("/:id/advance", allow(EVERYONE), (req, res) => {
     res.json(service.advance(idParam.parse(req.params.id)));
+  });
+  // Comandas para impressão. ?batch=2 escolhe o envio (padrão: o último);
+  // ?format=text devolve texto puro, pronto para a impressora.
+  r.get("/:id/tickets", allow([...FLOOR, ...KITCHEN]), (req, res) => {
+    const batch = z.coerce.number().int().positive().optional().parse(req.query.batch);
+    const tickets = service.tickets(idParam.parse(req.params.id), batch);
+    if (req.query.format === "text") {
+      res.type("text/plain").send(tickets.map((t) => t.text).join("\n"));
+      return;
+    }
+    res.json(tickets);
   });
   r.post("/:id/close", allow(CASHIER), (req, res) => {
     assertCanDiscount(req, req.body);

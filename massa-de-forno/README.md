@@ -124,6 +124,23 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 ### Cardápio
 - Cada produto tem uma **ficha técnica** (quanto de cada insumo ele usa).
 - O sistema calcula o **custo (CMV)** e a **margem** do prato com base no custo dos insumos.
+- Cada produto tem um **setor** de preparo (`cozinha` por padrão; ex.: `bar`, `sobremesas`).
+  A comanda é separada por setor.
+
+### Combos
+- Combo (`kind: "combo"`) tem preço fechado e **grupos de escolha**. Ex.: *Combo Executivo*
+  (R$ 54,90) = grupo "Lasanha" (escolha 1: bolonhesa ou frango) + grupo "Bebida" (escolha 1:
+  refrigerante, ou suco com **acréscimo** de R$ 3,00).
+- Ao pedir, o garçom informa uma escolha por grupo:
+  `{"productId": 6, "choices": [{"groupId": 1, "productId": 2}, {"groupId": 2, "productId": 5, "notes": "sem gelo"}]}`.
+  Faltar escolha, escolher produto que não é opção ou mandar escolhas para um produto simples
+  dá erro.
+- Na cozinha, **cada escolha vira um item separado**, com status próprio e no setor certo
+  (a lasanha vai para a cozinha e o suco para o bar). O combo mostra o status da escolha mais
+  atrasada. O estoque sai pelas fichas técnicas dos produtos escolhidos.
+- Observação no combo vale para todas as escolhas; observação na escolha vale só para ela.
+- O custo do combo considera a opção mais cara de cada grupo (pior caso para a margem).
+- Os grupos são trocados com `PUT /products/:id/combo`; pedidos antigos não mudam.
 
 ### Mesas e conta da mesa
 - Status da mesa: `livre`, `ocupada`, `reservada`, `inativa`.
@@ -147,17 +164,45 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - Tipos: `mesa` (pago pela conta da mesa), `balcao` e `delivery` (pagos pedido a pedido).
 - **Delivery só é registrado** (endereço, telefone, taxa de entrega). Chamar entregador é
   feito **fora** do sistema.
-- Fluxo: `aberto → em_preparo → pronto → entregue` (concluído), depois `fechado` (pago) ou
-  `cancelado`.
-- O estoque é baixado quando o pedido vai para a cozinha (`em_preparo`). Item adicionado
-  depois disso já é baixado na hora e o pedido volta para `em_preparo`.
-- Item que já foi para a cozinha não pode ser removido (use desconto).
 - O preço do item é "congelado" no momento do pedido.
+
+### Cozinha: status por item, tempos e comanda
+- **Cada item tem seu status**: `pendente → na_fila → em_preparo → pronto → entregue` (ou
+  `cancelado`), e o sistema grava a hora de cada passagem:
+
+  | Etapa | De → até | Campo |
+  |---|---|---|
+  | fila | enviado → começou | `times.queueMinutes` |
+  | preparo | começou → pronto | `times.prepMinutes` |
+  | espera para servir | pronto → entregue | `times.waitDeliveryMinutes` |
+  | total | enviado → entregue | `times.totalMinutes` |
+
+- O garçom lança os itens (ficam `pendente`) e **envia para a cozinha** com
+  `POST /orders/:id/send` (ou `"send": true` ao criar o pedido). Cada envio recebe um número
+  (comanda 1, 2, 3...), e **é no envio que o estoque é baixado**.
+- O envio devolve as **comandas por setor**, em texto de 42 colunas (impressora térmica de
+  80 mm), com mesa/balcão/delivery, número do envio, horário local, garçom, itens, combo e
+  observações. Reimpressão: `GET /orders/:id/tickets?batch=1&format=text`.
+- A cozinha vê a fila em `GET /kitchen/queue?sector=cozinha` (do mais antigo ao mais novo, com
+  minutos de espera) e avança cada item com `POST /orders/:id/items/:itemId/advance`.
+  `POST /orders/:id/deliver` entrega de uma vez tudo o que está pronto.
+- O **status do pedido é calculado a partir dos itens**: `aberto` (tem item pendente),
+  `em_preparo` (algo na fila ou em preparo), `pronto` (tudo pronto ou entregue), `entregue`
+  (tudo entregue); e os finais `fechado` (pago) e `cancelado`.
+- `POST /orders/:id/advance` é um atalho: envia os pendentes ou, se não houver, avança todos os
+  itens uma etapa.
+- Item `pendente` pode ser removido. Item já enviado só pode ser **cancelado por dono/gerente**
+  (com motivo): deixa de ser cobrado, mas o insumo usado não volta ao estoque. Combo é
+  cancelado inteiro. Se todos os itens forem cancelados, o pedido é cancelado.
+- Pedido de balcão pode ser pago antes de ficar pronto: o que estiver pendente vai para a
+  cozinha no pagamento, e a cozinha continua acompanhando os itens normalmente.
+- Os horários das comandas usam o fuso do restaurante (`APP_TIMEZONE`, padrão
+  `America/Sao_Paulo`); no banco tudo fica em UTC.
 - **Fechar** (balcão/delivery: `POST /orders/:id/close`; mesa: `POST /bills/:id/close`) exige
   que a soma dos pagamentos seja exatamente o total. Aceita vários pagamentos (dividir entre
   Pix e cartão, por exemplo).
-- Cancelar exige motivo e não devolve ao estoque o que já foi preparado. Na mesa, cancelar um
-  pedido não libera a mesa.
+- Cancelar o pedido (dono/gerente) exige motivo, cancela todos os itens e não devolve ao
+  estoque o que já foi preparado. Na mesa, cancelar um pedido não libera a mesa.
 
 ### Contas a receber
 - Geradas automaticamente ao pagar uma conta de mesa ou um pedido de balcão/delivery, uma por
@@ -189,6 +234,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 | GET/POST | `/products` | listar (`?category=massas`) / criar produto |
 | GET/PATCH | `/products/:id` | ver / editar |
 | PUT | `/products/:id/recipe` | substituir ficha técnica |
+| PUT | `/products/:id/combo` | substituir grupos de escolha do combo |
 | GET/POST | `/tables` | listar (`?status=livre`) / criar mesa |
 | GET/PATCH | `/tables/:id` | ver / editar |
 | POST | `/tables/:id/status` | marcar `livre`, `reservada` ou `inativa` (sem conta aberta) |
@@ -199,9 +245,15 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 | POST | `/bills/:id/close` | **pagar a conta e liberar a mesa** |
 | GET/POST | `/orders` | listar (`?status=ativos&type=delivery&date=2026-12-21`) / abrir pedido |
 | GET/PATCH | `/orders/:id` | ver / editar dados (cliente; desconto e taxa só em balcão/delivery) |
-| POST | `/orders/:id/items` | adicionar item |
-| DELETE | `/orders/:id/items/:itemId` | remover item (só antes da cozinha) |
-| POST | `/orders/:id/advance` | avançar status |
+| POST | `/orders/:id/items` | adicionar item (combo: com `choices`) |
+| DELETE | `/orders/:id/items/:itemId` | remover item pendente |
+| POST | `/orders/:id/items/:itemId/cancel` | cancelar item já enviado (dono/gerente) |
+| POST | `/orders/:id/items/:itemId/advance` | cozinha avança um item |
+| POST | `/orders/:id/send` | enviar pendentes à cozinha (devolve as comandas) |
+| POST | `/orders/:id/deliver` | entregar tudo o que está pronto |
+| POST | `/orders/:id/advance` | atalho: envia pendentes ou avança todos os itens |
+| GET | `/orders/:id/tickets` | comandas (`?batch=N`, `?format=text`) |
+| GET | `/kitchen/queue` | fila da cozinha (`?sector=bar&includeReady=false`) |
 | POST | `/orders/:id/close` | pagar pedido de balcão/delivery |
 | POST | `/orders/:id/cancel` | cancelar com motivo |
 | GET/POST | `/payables` | listar (`?status=vencida&category=...&from=&to=`) / criar |
@@ -219,11 +271,18 @@ Nos exemplos abaixo, `$TOKEN` é o token de um usuário com permissão (ex.: `do
 
 ### Exemplo: um atendimento na mesa 1
 
-Primeiro pedido: 2 lasanhas. A conta da mesa abre sozinha.
+Primeiro pedido: 2 lasanhas, já enviadas à cozinha. A conta da mesa abre sozinha e a resposta
+traz as comandas.
 
 ```bash
 curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders -H 'content-type: application/json' \
-  -d '{"type":"mesa","tableId":1,"items":[{"productId":1,"quantity":2}]}'
+  -d '{"type":"mesa","tableId":1,"send":true,"items":[{"productId":1,"quantity":2,"notes":"bem quente"}]}'
+```
+
+Comanda em texto, para imprimir:
+
+```bash
+curl -H "authorization: Bearer $TOKEN" "localhost:3000/orders/1/tickets?format=text"
 ```
 
 Cozinha: em preparo → pronto → entregue (rode 3 vezes). A mesa continua ocupada.
@@ -232,7 +291,8 @@ Cozinha: em preparo → pronto → entregue (rode 3 vezes). A mesa continua ocup
 curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders/1/advance
 ```
 
-Os clientes pedem um refrigerante: o pedido 2 entra na mesma conta. Avance-o até entregue também.
+Os clientes pedem um refrigerante: o pedido 2 entra na mesma conta. Avance-o até entregue
+também (4 vezes: a primeira envia à cozinha).
 
 ```bash
 curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders -H 'content-type: application/json' \

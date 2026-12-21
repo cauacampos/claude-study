@@ -8,6 +8,7 @@ import { productsRoutes } from "./modules/products/products.routes.js";
 import { tablesRoutes } from "./modules/tables/tables.routes.js";
 import { billsRoutes } from "./modules/bills/bills.routes.js";
 import { ordersRoutes } from "./modules/orders/orders.routes.js";
+import { kitchenRoutes } from "./modules/orders/kitchen.routes.js";
 import { payablesRoutes } from "./modules/payables/payables.routes.js";
 import { receivablesRoutes } from "./modules/receivables/receivables.routes.js";
 import { reportsRoutes } from "./modules/reports/reports.routes.js";
@@ -32,6 +33,7 @@ export function createApp(db: Database) {
   app.use("/products", productsRoutes(services.products));
   app.use("/tables", tablesRoutes(services.tables, services.bills));
   app.use("/orders", ordersRoutes(services.orders));
+  app.use("/kitchen", kitchenRoutes(services.orders));
   app.use("/bills", billsRoutes(services.bills));
   app.use("/payables", payablesRoutes(services.payables));
   app.use("/receivables", receivablesRoutes(services.receivables));

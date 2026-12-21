@@ -41,7 +41,7 @@ test("item que já foi para a cozinha não pode ser removido", () => {
   // ainda aberto: pode remover
   assert.equal(s.orders.removeItem(o.id, drink.id).items.length, 1);
 
-  const inKitchen = s.orders.advance(o.id);
+  const inKitchen = s.orders.send(o.id).order;
   assert.throws(() => s.orders.removeItem(o.id, inKitchen.items[0]!.id), /cozinha/);
 });
 
@@ -49,18 +49,24 @@ test("pedido de balcão: fluxo completo, baixa de estoque e contas a receber", (
   const { s, lasanha, refrigerante, massa, refri } = setup();
   const o = s.orders.create({ type: "balcao", items: [{ productId: lasanha.id, quantity: 2 }] });
   assert.equal(o.status, "aberto");
+  assert.equal(o.items[0]!.status, "pendente");
   assert.equal(s.ingredients.get(massa.id).stockQuantity, 10); // ainda não foi para a cozinha
 
-  s.orders.advance(o.id); // -> em_preparo: baixa estoque
+  const sent = s.orders.send(o.id); // -> na_fila: baixa estoque
+  assert.equal(sent.order.status, "em_preparo");
+  assert.equal(sent.sendBatch, 1);
   assert.equal(s.ingredients.get(massa.id).stockQuantity, 9.6);
-  s.orders.advance(o.id); // -> pronto
 
-  // Item adicionado depois de ir para a cozinha: baixa na hora e volta para em_preparo
+  // Item adicionado depois fica pendente (pedido volta a "aberto") até um novo envio
   const withDrink = s.orders.addItem(o.id, { productId: refrigerante.id });
-  assert.equal(withDrink.status, "em_preparo");
+  assert.equal(withDrink.status, "aberto");
+  assert.equal(s.ingredients.get(refri.id).stockQuantity, 10);
+  assert.equal(s.orders.send(o.id).sendBatch, 2);
   assert.equal(s.ingredients.get(refri.id).stockQuantity, 9);
-  assert.equal(withDrink.totals.serviceFeeCents, 0); // balcão não tem 10%
-  assert.equal(withDrink.totals.totalCents, 10700);
+
+  const current = s.orders.get(o.id);
+  assert.equal(current.totals.serviceFeeCents, 0); // balcão não tem 10%
+  assert.equal(current.totals.totalCents, 10700);
 
   const { order, receivables } = s.orders.close(o.id, {
     payments: [
@@ -73,6 +79,19 @@ test("pedido de balcão: fluxo completo, baixa de estoque e contas a receber", (
   assert.equal(receivables.find((r) => r.paymentMethod === "pix")!.status, "recebida");
   assert.equal(credito.status, "pendente");
   assert.equal(credito.dueDate, addDays(today(), 30));
+
+  // Pago no balcão, mas a cozinha continua preparando normalmente
+  const lasanhaItem = order.items[0]!;
+  assert.equal(s.orders.advanceItem(o.id, lasanhaItem.id).items[0]!.status, "em_preparo");
+  assert.equal(s.orders.get(o.id).status, "fechado");
+});
+
+test("fechar pedido de balcão envia à cozinha o que estava pendente", () => {
+  const { s, lasanha, massa } = setup();
+  const o = s.orders.create({ type: "balcao", items: [{ productId: lasanha.id }] });
+  const { order } = s.orders.close(o.id, { payments: [{ method: "dinheiro", amountCents: 5000 }] });
+  assert.equal(order.items[0]!.status, "na_fila");
+  assert.equal(s.ingredients.get(massa.id).stockQuantity, 9.8);
 });
 
 test("cancelar pedido não devolve insumos já usados", () => {

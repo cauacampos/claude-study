@@ -43,7 +43,7 @@ transaction(db, () => {
   }
   const i = (name: string) => ing[name]!;
 
-  s.products.create({
+  const bolonhesa = s.products.create({
     name: "Lasanha à Bolonhesa",
     category: "massas",
     priceCents: 4890,
@@ -55,7 +55,7 @@ transaction(db, () => {
       { ingredientId: i("Queijo parmesão"), quantity: 0.02 },
     ],
   });
-  s.products.create({
+  const frango = s.products.create({
     name: "Lasanha de Frango",
     category: "massas",
     priceCents: 4590,
@@ -77,17 +77,31 @@ transaction(db, () => {
       { ingredientId: i("Molho branco"), quantity: 0.2 },
     ],
   });
-  s.products.create({
+  const refri = s.products.create({
     name: "Refrigerante Lata",
     category: "bebidas",
+    sector: "bar",
     priceCents: 700,
     recipe: [{ ingredientId: i("Refrigerante lata"), quantity: 1 }],
   });
-  s.products.create({
+  const suco = s.products.create({
     name: "Suco Natural 500ml",
     category: "bebidas",
+    sector: "bar",
     priceCents: 1200,
     recipe: [{ ingredientId: i("Suco natural (polpa)"), quantity: 0.1 }],
+  });
+
+  // Combo com escolhas: 1 lasanha (bolonhesa ou frango) + 1 bebida (suco tem acréscimo de R$ 3)
+  s.products.create({
+    name: "Combo Executivo",
+    category: "combos",
+    kind: "combo",
+    priceCents: 5490,
+    comboGroups: [
+      { name: "Lasanha", options: [{ productId: bolonhesa.id }, { productId: frango.id }] },
+      { name: "Bebida", options: [{ productId: refri.id }, { productId: suco.id, extraPriceCents: 300 }] },
+    ],
   });
 
   for (let n = 1; n <= 8; n++) s.tables.create({ number: n, seats: n <= 4 ? 4 : 2 });

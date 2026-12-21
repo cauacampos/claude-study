@@ -4,9 +4,9 @@ Funcionalidades comuns em sistemas de restaurante que **ainda não existem** nes
 Organizadas por área, com uma prioridade sugerida (⭐ = mais importante para começar).
 
 ## Operação do salão e cozinha
-- ⭐ **Status por item / tela da cozinha (KDS)** — hoje o status é do pedido inteiro. Com status
-  por item, a cozinha vê exatamente o que preparar e o garçom sabe o que já saiu.
-- ⭐ **Impressão de comanda na cozinha** (por setor: cozinha, bar, sobremesas).
+- ✅ **Status por item / fila da cozinha (KDS)** — feito.
+- ✅ **Comanda por setor** (texto para impressora térmica) — feito. Falta: enviar direto para
+  a impressora (ESC/POS), na fase da interface.
 - **Reservas** — data, hora, nº de pessoas e contato; a mesa fica `reservada` no horário.
 - **Juntar e transferir mesas** — mover a conta da mesa 3 para a 5, ou unir as contas das duas.
 - **Dividir a conta** — por pessoa ou por itens (hoje dá para dividir só pelas formas de pagamento).
@@ -14,8 +14,10 @@ Organizadas por área, com uma prioridade sugerida (⭐ = mais importante para c
 - **Pedir a conta / pré-conta** — imprimir o extrato da conta da mesa antes do pagamento.
 - **Nº de pessoas na mesa** — para calcular ticket médio por pessoa.
 - **Comanda individual** — cada cliente com sua comanda dentro da mesma mesa.
+- ✅ **Combos com escolhas** — feito.
 - **Adicionais e variações** — "borda recheada", "porção extra de queijo", tamanhos (P/M/G).
-- **Tempo de preparo** — medir quanto tempo cada pedido ficou em cada status.
+- ✅ **Tempo de preparo** por etapa — feito (relatório de médias na etapa de relatórios).
+- **Alerta de atraso** — destacar na fila itens acima de um tempo-limite por produto.
 
 ## Delivery (registrado, sem logística)
 - **Cadastro de clientes** — reaproveitar endereço e telefone; histórico de pedidos.

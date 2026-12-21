@@ -20,3 +20,19 @@ export function addDays(dateOnly: string, days: number): string {
   const [y, m, d] = dateOnly.split("-").map(Number) as [number, number, number];
   return toDateOnly(new Date(y, m - 1, d + days));
 }
+
+/**
+ * Fuso horário do restaurante, usado para exibir horários (comandas,
+ * relatórios). Os dados são gravados em UTC; só a exibição usa o fuso.
+ */
+export const APP_TIMEZONE = process.env.APP_TIMEZONE ?? "America/Sao_Paulo";
+
+/** Data e hora no fuso do restaurante, ex.: "21/12/2026, 19:30". */
+export function formatLocalDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("pt-BR", { timeZone: APP_TIMEZONE, dateStyle: "short", timeStyle: "short" });
+}
+
+/** Minutos inteiros entre dois instantes ISO (b padrão = agora). */
+export function minutesBetween(a: string, b: string = nowIso()): number {
+  return Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60_000));
+}
