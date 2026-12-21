@@ -19,7 +19,8 @@ API de gestão de restaurante — Node 22 + TypeScript (tsx), Express 5, Zod, `n
 - Pedidos: status é por item (`order_items.status`, com horários de cada etapa); o status do
   pedido é derivado (`recalcStatus`). Estoque baixa no envio à cozinha (`send`). Combo = item
   pai com preço + itens filhos (escolhas) com preço 0, que são os que a cozinha prepara.
-- Login: toda rota (menos /health, /auth/login|setup e o cardápio público GET /public/menu) exige token; permissões por perfil com
+- Login: toda rota (menos /health, /auth/login|setup e as rotas de cliente em /public: cardápio e
+  pedido pelo QR da mesa, que acham a mesa pelo código secreto `qr_token`) exige token; permissões por perfil com
   `allow(...)` de `src/http/auth.ts` nos `*.routes.ts`. Desconto só dono/gerente (`assertCanDiscount`).
 - Estoque: entrada cria lote (validade opcional); saídas/consumo tiram do lote que vence antes
   (FEFO). Quantidades na unidade de estoque do insumo; outras unidades via `unitFactor`.

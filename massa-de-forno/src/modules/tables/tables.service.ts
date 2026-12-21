@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Database } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
@@ -36,7 +37,18 @@ export interface RestaurantTable {
   updatedAt: string;
 }
 
+/** QR code da mesa (só dono/gerente veem: quem tem o código pede na mesa). */
+export interface TableQrCode {
+  tableId: number;
+  number: number;
+  status: TableStatus;
+  qrToken: string;
+}
+
 type Row = Record<string, any>;
+
+/** Código aleatório do QR code (16 caracteres, seguro para URL; impossível de adivinhar). */
+const newQrToken = () => randomBytes(12).toString("base64url");
 
 export class TablesService {
   constructor(private readonly db: Database) {}
@@ -59,8 +71,8 @@ export class TablesService {
     this.ensureUniqueNumber(data.number);
     const now = nowIso();
     const { lastInsertRowid } = this.db
-      .prepare("INSERT INTO tables (number, seats, created_at, updated_at) VALUES (?, ?, ?, ?)")
-      .run(data.number, data.seats, now, now);
+      .prepare("INSERT INTO tables (number, seats, qr_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+      .run(data.number, data.seats, newQrToken(), now, now);
     return this.get(Number(lastInsertRowid));
   }
 
@@ -84,6 +96,27 @@ export class TablesService {
     }
     this.writeStatus(id, status);
     return this.get(id);
+  }
+
+  /** Códigos dos QR codes de todas as mesas (para imprimir). */
+  listQrCodes(): TableQrCode[] {
+    const rows = this.db.prepare("SELECT id, number, status, qr_token FROM tables ORDER BY number").all() as Row[];
+    return rows.map((r) => ({ tableId: r.id, number: r.number, status: r.status, qrToken: r.qr_token }));
+  }
+
+  /** Troca o código da mesa (ex.: foto do QR vazou): o QR antigo para de funcionar. */
+  regenerateQrCode(id: number): TableQrCode {
+    this.get(id);
+    this.db.prepare("UPDATE tables SET qr_token = ?, updated_at = ? WHERE id = ?").run(newQrToken(), nowIso(), id);
+    return this.listQrCodes().find((q) => q.tableId === id)!;
+  }
+
+  /** Mesa do QR code; código desconhecido ou mesa inativa = "QR code inválido". */
+  getByQrToken(token: string): RestaurantTable {
+    const row = this.db.prepare("SELECT id FROM tables WHERE qr_token = ?").get(token) as Row | undefined;
+    const table = row ? this.get(row.id) : null;
+    if (!table || table.status === "inativa") throw new AppError("QR code inválido ou mesa fora de uso", 404);
+    return table;
   }
 
   /** Uso interno (contas): marca a mesa como ocupada/livre. */

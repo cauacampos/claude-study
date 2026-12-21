@@ -14,6 +14,8 @@ export function ComboModal(props: {
   product: Product;
   onClose: () => void;
   onAdd: (quantity: number, choices: Choice[], notes: string) => void;
+  /** Quantidade máxima deste combo (pedido pelo QR tem limite). */
+  maxQuantity?: number;
 }) {
   const { product } = props;
   // grupo → produto → quantas vezes foi escolhido
@@ -96,7 +98,13 @@ export function ComboModal(props: {
           <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="ex.: sem cebola" />
         </label>
         <div className="combo-foot">
-          <Stepper value={quantity} min={1} label="Quantidade" onChange={setQuantity} />
+          <Stepper
+            value={quantity}
+            min={1}
+            label="Quantidade"
+            canAdd={props.maxQuantity === undefined || quantity < props.maxQuantity}
+            onChange={(n) => setQuantity(Math.min(n, props.maxQuantity ?? n))}
+          />
           <button
             type="button"
             className="btn btn--primary"

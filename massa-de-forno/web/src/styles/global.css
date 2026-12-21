@@ -2504,8 +2504,8 @@ button {
   border-color: var(--border);
 }
 
-/* No cardápio a descrição aparece inteira (sem botões disputando espaço). */
-.product--static .product__desc {
+/* No cardápio do cliente a descrição aparece inteira. */
+.product__desc--full {
   display: block;
   overflow: visible;
 }
@@ -2541,5 +2541,275 @@ button {
 
   .public__search {
     max-width: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Pedido pelo QR code da mesa (cliente, sem login)
+   -------------------------------------------------------------------------- */
+.chip--table {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* Espaço para a barra fixa do pedido não cobrir o último card. */
+.table-order {
+  padding-bottom: 104px;
+}
+
+.table-order > .alert--ok {
+  margin-bottom: 16px;
+}
+
+.my-orders {
+  margin-bottom: 20px;
+  padding: 16px;
+}
+
+.my-orders h2 {
+  margin-bottom: 10px;
+  font-size: 1rem;
+}
+
+.my-orders ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.my-orders li {
+  display: grid;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.my-orders li:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.my-orders__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.order-bar {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 560px;
+  margin: 0 auto;
+  height: 56px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 16px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgb(60 25 5 / 0.35);
+}
+
+.order-bar[hidden] {
+  display: none;
+}
+
+.order-bar span:nth-child(2) {
+  flex: 1;
+  text-align: left;
+}
+
+.order-bar__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.2);
+}
+
+.cart-lines {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cart-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cart-line__info {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+/* PDV: pedidos do QR code esperando o garçom */
+.inbox {
+  padding: 16px;
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+}
+
+.inbox__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--primary);
+}
+
+.inbox__head h2 {
+  flex: 1;
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.inbox__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inbox__order {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.inbox__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.inbox__items {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.inbox__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inbox__actions > strong {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* QR codes das mesas (dono/gerente) */
+.qr-page__intro {
+  margin: 8px 0 0;
+  max-width: 70ch;
+}
+
+.qr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.qr-card {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 18px;
+  text-align: center;
+}
+
+.qr-card h2 {
+  font-size: 1.25rem;
+}
+
+.qr-card img,
+.qr-card__placeholder {
+  width: 160px;
+  height: 160px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.qr-card__hint {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.qr-card--off {
+  opacity: 0.6;
+}
+
+.qr-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* Impressão: só os cartões, 3 por linha, sem botões nem menu. */
+@media print {
+  .topbar,
+  .nav-backdrop,
+  .qr-page .page__head button,
+  .qr-page__intro,
+  .qr-card__actions,
+  .qr-card--off {
+    display: none !important;
+  }
+
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .content {
+    padding: 0;
+  }
+
+  .qr-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .qr-card {
+    break-inside: avoid;
+    border: 1px dashed #999;
+    box-shadow: none;
+    background: #fff;
+    color: #000;
+  }
+
+  .qr-card__hint {
+    color: #333;
   }
 }

@@ -13,6 +13,7 @@ import { useNow, usePolling } from "../../lib/usePolling";
 import { itemCount, orderCode, STATUS_TONE } from "../dashboard-data";
 import { addLine, parseMoney, quantityOf, setNotes, setQuantity, lineTotal, type CartLine, type Choice } from "./cart";
 import { ComboModal } from "./ComboModal";
+import { CustomerOrdersInbox } from "./CustomerOrdersInbox";
 import { emptyForm, OrderPanel, type OrderForm } from "./OrderPanel";
 import { Stepper } from "./Stepper";
 import { categoryIcon, categoryLabel as label } from "../../lib/menu";
@@ -149,6 +150,15 @@ export function PosPage() {
   return (
     <div className={`pos ${panelOpen ? "pos--panel-open" : ""}`}>
       <div className="pos__main">
+        <CustomerOrdersInbox
+          orders={live.data?.orders ?? null}
+          tables={tables}
+          now={now}
+          onChanged={async (message) => {
+            setDone(message);
+            await live.refresh();
+          }}
+        />
         <ActiveOrders orders={live.data?.orders ?? null} tables={tables} now={now} />
 
         {done && (

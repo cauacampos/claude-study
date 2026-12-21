@@ -45,7 +45,9 @@ test("cardápio público: abre sem login e não mostra custo, ficha técnica nem
     assert.ok(!names.includes("Combo doce"));
     assert.ok(names.includes("Dois refris"));
     const combo = res.body.find((x: { name: string }) => x.name === "Combo");
-    assert.deepEqual(combo.comboGroups, [{ name: "Bebida", chooseQuantity: 1, options: [{ name: "Refri", extraPriceCents: 0 }] }]);
+    assert.deepEqual(combo.comboGroups, [
+      { id: combo.comboGroups[0].id, name: "Bebida", chooseQuantity: 1, options: [{ productId: refri.id, name: "Refri", extraPriceCents: 0 }] },
+    ]);
     // só os campos públicos: nada de custo, margem, ficha técnica ou setor
     for (const item of res.body) {
       assert.deepEqual(Object.keys(item).sort(), ["category", "comboGroups", "description", "id", "kind", "name", "priceCents"]);

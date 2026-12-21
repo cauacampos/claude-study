@@ -114,7 +114,13 @@ export interface PublicMenuItem {
   category: string;
   kind: "simples" | "combo";
   priceCents: number;
-  comboGroups: { name: string; chooseQuantity: number; options: { name: string; extraPriceCents: number }[] }[];
+  /** Ids servem para o cliente montar o combo no pedido pelo QR code. */
+  comboGroups: {
+    id: number;
+    name: string;
+    chooseQuantity: number;
+    options: { productId: number; name: string; extraPriceCents: number }[];
+  }[];
 }
 
 type Row = Record<string, any>;
@@ -157,11 +163,12 @@ export class ProductsService {
       kind: p.kind,
       priceCents: p.priceCents,
       comboGroups: p.comboGroups.map((g) => ({
+        id: g.id,
         name: g.name,
         chooseQuantity: g.chooseQuantity,
         options: g.options
           .filter((o) => active.has(o.productId))
-          .map((o) => ({ name: o.productName, extraPriceCents: o.extraPriceCents })),
+          .map((o) => ({ productId: o.productId, name: o.productName, extraPriceCents: o.extraPriceCents })),
       })),
     }));
   }

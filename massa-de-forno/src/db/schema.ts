@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -183,6 +183,8 @@ CREATE TABLE IF NOT EXISTS tables (
   seats       INTEGER NOT NULL CHECK (seats > 0),
   status      TEXT    NOT NULL DEFAULT 'livre'
               CHECK (status IN ('livre','ocupada','reservada','inativa')),
+  -- Código secreto do QR code da mesa (link /mesa/<código>): o cliente pede sem login.
+  qr_token    TEXT    NOT NULL UNIQUE,
   created_at  TEXT    NOT NULL,
   updated_at  TEXT    NOT NULL
 );
@@ -242,6 +244,8 @@ CREATE TABLE IF NOT EXISTS orders (
   discount_cents       INTEGER NOT NULL DEFAULT 0,
   notes                TEXT,
   cancel_reason        TEXT,
+  -- 'cliente' = feito pelo QR code da mesa; espera o garçom confirmar (enviar à cozinha).
+  source               TEXT    NOT NULL DEFAULT 'equipe' CHECK (source IN ('equipe','cliente')),
   created_by           INTEGER REFERENCES users(id), -- garçom/usuário que lançou o pedido
   created_at           TEXT    NOT NULL,
   updated_at           TEXT    NOT NULL,

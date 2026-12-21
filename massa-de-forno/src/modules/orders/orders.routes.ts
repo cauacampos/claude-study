@@ -39,6 +39,10 @@ export function ordersRoutes(service: OrdersService): Router {
   r.post("/:id/send", allow(FLOOR), (req, res) => {
     res.json(service.send(idParam.parse(req.params.id)));
   });
+  // Pedido do QR code que o garçom não vai enviar (brincadeira, mesa errada): { "reason": "..." }
+  r.post("/:id/reject", allow(FLOOR), (req, res) => {
+    res.json(service.rejectCustomerOrder(idParam.parse(req.params.id), req.body));
+  });
   // Garçom serve o que está pronto
   // Resgate de prêmio de fidelidade: { "rewardId": 3 }
   r.post("/:id/redeem", allow(FLOOR), (req, res) => {

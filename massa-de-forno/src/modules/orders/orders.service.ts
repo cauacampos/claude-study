@@ -155,6 +155,48 @@ export const closeOrderSchema = z.object({
 
 export const cancelSchema = z.object({ reason: z.string().trim().min(1, "Informe o motivo") });
 
+/** Pedido feito pelo cliente no QR code da mesa: só itens, nome e observação, com limites. */
+export const customerOrderSchema = z.object({
+  customerName: z.string().trim().max(60).optional(),
+  notes: z.string().trim().max(200).optional(),
+  items: z
+    .array(
+      orderItemSchema.extend({
+        quantity: z.number().int().positive().max(20).default(1),
+        notes: z.string().trim().max(140).optional(),
+        choices: z
+          .array(
+            z.object({
+              groupId: z.number().int().positive(),
+              productId: z.number().int().positive(),
+              notes: z.string().trim().max(140).optional(),
+            }),
+          )
+          .max(40)
+          .default([]),
+      }),
+    )
+    .min(1, "Escolha pelo menos um item")
+    .max(20),
+});
+
+/** Quantos pedidos do QR code podem esperar o garçom ao mesmo tempo na mesma mesa. */
+export const MAX_WAITING_CUSTOMER_ORDERS = 3;
+/** Máximo de unidades num pedido do QR code (soma das quantidades). */
+export const MAX_CUSTOMER_ORDER_UNITS = 30;
+
+/** Situação do pedido do QR code como o cliente vê. */
+export type CustomerOrderStatus = "aguardando" | "na_cozinha" | "pronto" | "entregue" | "fechado" | "recusado";
+
+/** O que o cliente vê do próprio pedido (sem dados da equipe). */
+export interface CustomerOrderView {
+  id: number;
+  status: CustomerOrderStatus;
+  items: { name: string; quantity: number; choices: string[]; notes: string | null }[];
+  totalCents: number;
+  createdAt: string;
+}
+
 export const orderFiltersSchema = z.object({
   status: z.enum([...ORDER_STATUSES, "ativos"]).optional(), // "ativos" = não fechados/cancelados
   type: z.enum(ORDER_TYPES).optional(),
@@ -229,6 +271,8 @@ export interface Order {
   serviceFeePercent: number;
   notes: string | null;
   cancelReason: string | null;
+  /** "cliente" = feito pelo QR code da mesa (espera o garçom confirmar); "equipe" = lançado pela equipe. */
+  source: "equipe" | "cliente";
   createdBy: number | null;
   /** Itens de primeiro nível; combos trazem as escolhas em `children`. */
   items: OrderItem[];
@@ -318,7 +362,11 @@ export class OrdersService {
   }
 
   /** `userId` = quem lançou o pedido (garçom), usado nos relatórios. */
-  create(input: z.input<typeof createOrderSchema>, userId: number | null = null): Order {
+  create(
+    input: z.input<typeof createOrderSchema>,
+    userId: number | null = null,
+    source: Order["source"] = "equipe",
+  ): Order {
     const d = createOrderSchema.parse(input);
     return transaction(this.db, () => {
       // Cliente cadastrado completa nome, telefone e endereço que não vieram no pedido.
@@ -341,8 +389,8 @@ export class OrdersService {
       const { lastInsertRowid } = this.db
         .prepare(
           `INSERT INTO orders (type, table_id, bill_id, tab_id, customer_id, customer_name, customer_phone, delivery_address,
-                               delivery_fee_cents, service_fee_percent, notes, created_by, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                               delivery_fee_cents, service_fee_percent, notes, source, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           d.type,
@@ -356,6 +404,7 @@ export class OrdersService {
           d.deliveryFeeCents ?? 0,
           d.serviceFeePercent ?? 0,
           d.notes ?? null,
+          source,
           userId,
           now,
           now,
@@ -486,6 +535,10 @@ export class OrdersService {
       const leaves = this.leafRows(orderId);
       if (!leaves.length) throw new AppError("Pedido sem itens não pode ir para a cozinha");
       if (leaves.some((i) => i.status === "pendente")) {
+        // Pedido do QR só vai para a cozinha quando o salão confirma (POST /orders/:id/send).
+        if (o.source === "cliente") {
+          throw new ConflictError(`Pedido #${orderId} veio do QR code: o garçom confirma no PDV antes de ir para a cozinha`);
+        }
         this.sendPending(orderId);
       } else {
         const movable = leaves.filter((i) => NEXT_ITEM_STATUS[i.status as ItemStatus]);
@@ -624,6 +677,118 @@ export class OrdersService {
       this.deps.loyalty.releaseByOrder(orderId);
       return this.get(orderId);
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Pedido pelo QR code da mesa (cliente, sem login)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Cliente pede pelo QR code: o pedido entra na conta da mesa (abre uma se for o primeiro),
+   * mas NÃO vai para a cozinha: espera o garçom confirmar (`send`) ou recusar
+   * (`rejectCustomerOrder`). O estoque só baixa quando o garçom envia.
+   */
+  createFromCustomer(tableId: number, input: z.input<typeof customerOrderSchema>): CustomerOrderView {
+    const d = customerOrderSchema.parse(input);
+    const units = d.items.reduce((s, i) => s + i.quantity, 0);
+    if (units > MAX_CUSTOMER_ORDER_UNITS) {
+      throw new AppError(`Um pedido pode ter até ${MAX_CUSTOMER_ORDER_UNITS} itens; chame o garçom para pedidos maiores`);
+    }
+    return transaction(this.db, () => {
+      const table = this.deps.tables.get(tableId);
+      const billId = table.openBillId;
+      // Mesa reservada e sem conta: os clientes da reserva ainda não chegaram (ou é uma foto
+      // antiga do QR). O garçom abre a conta quando eles sentarem.
+      if (!billId && table.status === "reservada") {
+        throw new ConflictError("Esta mesa está reservada. Chame o garçom, por favor.");
+      }
+      if (billId && this.waitingCustomerOrders(billId) >= MAX_WAITING_CUSTOMER_ORDERS) {
+        throw new AppError(
+          `Já há ${MAX_WAITING_CUSTOMER_ORDERS} pedidos desta mesa esperando o garçom; aguarde a confirmação`,
+          429,
+        );
+      }
+      const order = this.create(
+        { type: "mesa", tableId, customerName: d.customerName || undefined, notes: d.notes || undefined, items: d.items },
+        null,
+        "cliente",
+      );
+      return toCustomerView(order);
+    });
+  }
+
+  /**
+   * Pedidos do QR code desta mesa, para o cliente acompanhar (só os ids que ele fez). Só os da
+   * conta aberta agora e os recusados das últimas 2 h: quem tem o código não vê o que os
+   * clientes de visitas anteriores pediram.
+   */
+  customerOrders(tableId: number, ids: number[]): CustomerOrderView[] {
+    const wanted = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0).slice(0, 20);
+    if (!wanted.length) return [];
+    const billId = this.deps.tables.get(tableId).openBillId ?? -1;
+    const recent = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM orders
+         WHERE table_id = ? AND source = 'cliente' AND id IN (${wanted.map(() => "?").join(",")})
+           AND (bill_id = ? OR (status = 'cancelado' AND created_at >= ?))
+         ORDER BY id`,
+      )
+      .all(tableId, ...wanted, billId, recent) as { id: number }[];
+    return rows.map((r) => toCustomerView(this.get(r.id)));
+  }
+
+  /**
+   * Garçom recusa um pedido do QR code que ainda não foi para a cozinha (pedido de
+   * brincadeira, mesa errada...). Se foi o QR que abriu a conta e ela ficou vazia, a conta é
+   * cancelada e a mesa volta a ficar livre.
+   */
+  rejectCustomerOrder(orderId: number, input: z.input<typeof cancelSchema>): Order {
+    return transaction(this.db, () => {
+      const o = this.assertActive(orderId);
+      if (o.source !== "cliente") throw new ConflictError("Só pedidos feitos pelo QR code podem ser recusados");
+      if (o.items.some((i) => i.status !== "pendente" && i.status !== "cancelado")) {
+        throw new ConflictError("Este pedido já foi enviado à cozinha; para cancelar, chame o gerente");
+      }
+      const canceled = this.cancel(orderId, input);
+      if (o.billId) this.cancelBillOpenedByQr(o.billId);
+      return canceled;
+    });
+  }
+
+  /** Pedidos do QR code na conta ainda esperando o garçom (nenhum item enviado). */
+  private waitingCustomerOrders(billId: number): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM orders o
+         WHERE o.bill_id = ? AND o.source = 'cliente' AND o.status = 'aberto'
+           AND NOT EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.status NOT IN ('pendente','cancelado'))
+           AND EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.status = 'pendente')`,
+      )
+      .get(billId) as { n: number };
+    return row.n;
+  }
+
+  /**
+   * Conta que só o QR abriu (ninguém da equipe abriu, sem cliente, comanda ou mesa juntada) e
+   * que ficou sem nenhum pedido válido nem pagamento: cancela e libera a mesa. Conta aberta
+   * pela equipe nunca é cancelada aqui: o garçom pode ter gente sentada esperando.
+   */
+  private cancelBillOpenedByQr(billId: number): void {
+    const row = this.db
+      .prepare(
+        `SELECT b.table_id,
+                (SELECT COUNT(*) FROM orders WHERE bill_id = b.id AND status != 'cancelado')
+              + (SELECT COUNT(*) FROM receivables WHERE bill_id = b.id AND status != 'cancelada')
+              + (SELECT COUNT(*) FROM bill_tabs WHERE bill_id = b.id)
+              + (SELECT COUNT(*) FROM bill_tables WHERE bill_id = b.id) AS busy
+         FROM table_bills b
+         WHERE b.id = ? AND b.status = 'aberta' AND b.opened_by IS NULL AND b.customer_id IS NULL`,
+      )
+      .get(billId) as { table_id: number; busy: number } | undefined;
+    if (!row || row.busy > 0) return;
+    this.db.prepare("UPDATE table_bills SET status = 'cancelada', closed_at = ? WHERE id = ?").run(nowIso(), billId);
+    this.deps.tables.writeStatus(row.table_id, "livre");
   }
 
   /** Uso interno (conta da mesa): marca um pedido como pago/fechado. */
@@ -953,6 +1118,7 @@ export class OrdersService {
       serviceFeePercent: r.service_fee_percent,
       notes: r.notes,
       cancelReason: r.cancel_reason,
+      source: r.source,
       createdBy: r.created_by,
       items,
       totals,
@@ -966,6 +1132,29 @@ export class OrdersService {
 // ---------------------------------------------------------------------------
 // Funções puras (sem banco) — fáceis de testar e entender
 // ---------------------------------------------------------------------------
+
+/** O pedido como o cliente do QR code vê: nomes, quantidades, total e uma situação simples. */
+export function toCustomerView(o: Order): CustomerOrderView {
+  const items = o.items.filter((i) => i.status !== "cancelado");
+  let status: CustomerOrderStatus;
+  if (o.status === "cancelado") status = "recusado";
+  else if (o.status === "fechado") status = "fechado";
+  else if (items.every((i) => i.status === "pendente")) status = "aguardando";
+  else if (o.status === "pronto" || o.status === "entregue") status = o.status;
+  else status = "na_cozinha";
+  return {
+    id: o.id,
+    status,
+    items: items.map((i) => ({
+      name: i.productName,
+      quantity: i.quantity,
+      choices: i.children.filter((c) => c.status !== "cancelado").map((c) => c.productName),
+      notes: i.notes,
+    })),
+    totalCents: o.totals.totalCents,
+    createdAt: o.createdAt,
+  };
+}
 
 /** Status do pedido a partir dos status dos itens válidos (não cancelados). */
 export function deriveOrderStatus(statuses: ItemStatus[]): OrderStatus {

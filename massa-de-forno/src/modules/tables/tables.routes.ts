@@ -13,6 +13,13 @@ export function tablesRoutes(service: TablesService, bills: BillsService): Route
     const status = z.enum(TABLE_STATUSES).optional().parse(req.query.status);
     res.json(service.list({ status }));
   });
+  // QR codes das mesas (o código permite pedir na mesa): só dono/gerente
+  r.get("/qr-codes", allow(ADMIN), (_req, res) => {
+    res.json(service.listQrCodes());
+  });
+  r.post("/:id/qr-code", allow(ADMIN), (req, res) => {
+    res.json(service.regenerateQrCode(idParam.parse(req.params.id)));
+  });
   r.get("/:id", allow(EVERYONE), (req, res) => {
     res.json(service.get(idParam.parse(req.params.id)));
   });

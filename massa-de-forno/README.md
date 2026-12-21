@@ -4,7 +4,7 @@ API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardáp
 contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
 As telas ficam em [`web/`](web/) (React). Já prontas: **cardápio público** (página inicial, sem
-login), **primeiro acesso** (cadastro do dono),
+login), **pedido pelo QR code da mesa**, **QR codes das mesas**, **primeiro acesso** (cadastro do dono),
 **login**, **painel**, **pedidos (PDV)**, **caixa** (pagamento) e **usuários** (cadastro da
 equipe); as outras entram
 aos poucos. Veja [Telas](#telas-web).
@@ -78,6 +78,19 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   Só para ver: o pedido é feito com o garçom ou no balcão. No topo, **Área da equipe** leva ao
   login (já logado: **Ir para o painel**); o login tem o link **Ver o cardápio** de volta. Um
   endereço que não existe cai no cardápio.
+- **Pedido pelo QR code da mesa** (`/mesa/<código>`, público): o cliente aponta a câmera para
+  o QR colado na mesa e vê o mesmo cardápio com "Mesa N" no topo, agora com − quantidade + e
+  **Montar** no combo. A barra de baixo ("Ver meu pedido · R$ ...") abre o pedido: mudar
+  quantidade, tirar item, nome (opcional, fica salvo no celular) e observação; **Enviar
+  pedido**. Depois, **Seus pedidos** mostra cada um: esperando o garçom, na cozinha, pronto,
+  entregue ou recusado (atualiza a cada 15 s; o celular lembra os pedidos que fez naquela
+  mesa). QR inválido ou mesa inativa: aviso para chamar o garçom.
+- **Mesas** (`/mesas`): por enquanto, para dono e gerente, os **QR codes das mesas** — um
+  cartão por mesa com o QR, **Copiar link**, **Novo código** (o QR antigo para de funcionar;
+  use se uma foto do QR vazou) e **Imprimir** (só os cartões, 3 por linha). Se o sistema
+  estiver aberto em `localhost`, a tela avisa que esse endereço não abre no celular do
+  cliente: abra pelo endereço da rede ou do site antes de imprimir. Os outros perfis ainda
+  veem "Esta tela ainda vai ser feita".
 - **Primeiro acesso** (`/primeiro-acesso`): com o banco sem nenhum usuário, o login manda
   para cá para criar a conta do **dono** (nome, usuário, senha e confirmação); depois entra
   direto. Com o sistema já configurado, a tela só avisa e leva ao login.
@@ -86,7 +99,11 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   oferece **Tentar de novo** ou **Sair**. Quem não
   tem conta pede ao dono ou gerente (não existe auto-cadastro de funcionário).
 - **Pedidos / PDV** (`/pedidos`, salão, caixa e gestão — a cozinha não vê):
-  - no topo, os **pedidos em aberto** (código, cliente/mesa, itens, tempo, status e valor);
+  - no topo, quando houver, **Pedidos dos clientes (QR code)**: mesa, nome, itens e total de
+    cada pedido feito pelo QR que espera o garçom. **Enviar para a cozinha** (aí o estoque
+    baixa) ou **Recusar** com um motivo (atalhos: pedido repetido, ninguém na mesa, item em
+    falta, cliente desistiu) — o cliente vê "Recusado" no celular;
+  - os **pedidos em aberto** (código, cliente/mesa, itens, tempo, status e valor);
   - **cardápio** com busca e abas por categoria; cada prato tem ícone (sem foto), descrição,
     preço e − quantidade +. **Combo** abre uma janela para escolher as opções de cada grupo
     (com o acréscimo de preço, ex.: suco + R$ 3,00);
@@ -149,8 +166,8 @@ Comandos em `web/`: `npm run dev`, `npm run build` (gera `dist/`), `npm run prev
 
 ## Login e permissões
 
-Toda rota exige login, menos `GET /health`, `GET|POST /auth/setup`, `POST /auth/login` e o
-cardápio público `GET /public/menu`.
+Toda rota exige login, menos `GET /health`, `GET|POST /auth/setup`, `POST /auth/login` e as
+rotas dos clientes em `/public` (cardápio e pedido pelo QR code da mesa).
 
 1. Entre com usuário e senha e receba um **token** (vale 12 horas, um turno):
 
@@ -372,6 +389,35 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   feito **fora** do sistema.
 - O preço do item é "congelado" no momento do pedido.
 
+### Pedido pelo QR code da mesa (cliente, sem login)
+- Cada mesa tem um **código secreto** aleatório (`tables.qr_token`), que vai no link do QR
+  (`/mesa/<código>`). A mesa é sempre achada pelo código, nunca pelo número, então não dá para
+  pedir em nome de outra mesa trocando um número. Só dono/gerente veem os códigos
+  (`GET /tables/qr-codes`) e podem trocar o de uma mesa (`POST /tables/:id/qr-code`): o antigo
+  para de funcionar. Mesa inativa não recebe pedido pelo QR, e mesa **reservada** sem conta
+  aberta também não (o garçom abre a conta quando os clientes da reserva chegam).
+- `POST /public/tables/<código>/orders` com `items` (como no pedido da equipe, combos com
+  `choices`), `customerName` e `notes` opcionais. O pedido entra na **conta da mesa** (abre uma
+  se for o primeiro) com `source: "cliente"`, mas **não vai para a cozinha**: os itens ficam
+  `pendente` e o estoque não baixa até o garçom confirmar com `POST /orders/:id/send` (o atalho
+  `POST /orders/:id/advance` não envia pedido do QR).
+- O garçom também pode **recusar** (`POST /orders/:id/reject` com `reason`), só pedidos do QR
+  que ainda não foram enviados. Se foi o próprio QR que abriu a conta (ninguém da equipe abriu,
+  sem cliente, comanda nem mesa juntada) e ela ficou sem pedido e sem pagamento, a conta é
+  cancelada e a mesa volta a ficar livre: quem só "testou" não prende a mesa. Conta aberta
+  pelo garçom nunca é cancelada assim.
+- Limites contra abuso: até 20 linhas e 30 unidades por pedido, até 20 de cada item,
+  observações curtas (140 caracteres no item e na escolha do combo, 200 no pedido), e no
+  máximo **3 pedidos do QR esperando o garçom** na mesma mesa (o quarto recebe 429 "aguarde a
+  confirmação").
+- O cliente acompanha só os pedidos que fez: `GET /public/tables/<código>/orders?ids=8,9`
+  devolve, de cada pedido do QR **daquela mesa** que seja da conta aberta agora (ou recusado
+  nas últimas 2 h), os itens, o total e a situação
+  (`aguardando`, `na_cozinha`, `pronto`, `entregue`, `fechado` ou `recusado`). Nada da equipe
+  (quem lançou, custos) aparece, nem o que clientes de visitas anteriores pediram.
+- Enquanto houver pedido do QR não enviado, a conta da mesa não fecha (como qualquer pedido
+  não entregue): o garçom envia ou recusa.
+
 ### Cozinha: status por item, tempos e comanda
 - **Cada item tem seu status**: `pendente → na_fila → em_preparo → pronto → entregue` (ou
   `cancelado`), e o sistema grava a hora de cada passagem:
@@ -514,6 +560,9 @@ Simplificações a saber:
 |---|---|---|
 | GET | `/health` | verifica se a API está no ar (público) |
 | GET | `/public/menu` | cardápio para os clientes (público, sem custo nem ficha técnica) |
+| GET | `/public/tables/:código` | mesa do QR code: `{number}` (público) |
+| POST | `/public/tables/:código/orders` | cliente faz o pedido pelo QR (público; espera o garçom) |
+| GET | `/public/tables/:código/orders?ids=` | cliente acompanha os pedidos que fez (público) |
 | GET | `/auth/setup` | `{available}`: se o primeiro acesso ainda está liberado (público) |
 | POST | `/auth/setup` | primeiro acesso: cria o dono (público, só com banco vazio) |
 | POST | `/auth/login` | entrar e receber o token (público) |
@@ -544,6 +593,8 @@ Simplificações a saber:
 | PUT | `/products/:id/recipe` | substituir ficha técnica |
 | PUT | `/products/:id/combo` | substituir grupos de escolha do combo |
 | GET/POST | `/tables` | listar (`?status=livre`) / criar mesa |
+| GET | `/tables/qr-codes` | códigos dos QR codes das mesas (dono/gerente) |
+| POST | `/tables/:id/qr-code` | trocar o código do QR da mesa (dono/gerente) |
 | GET/PATCH | `/tables/:id` | ver / editar |
 | POST | `/tables/:id/status` | marcar `livre`, `reservada` ou `inativa` (sem conta aberta) |
 | POST | `/tables/:id/open` | clientes sentaram: abre a conta da mesa |
@@ -567,7 +618,8 @@ Simplificações a saber:
 | DELETE | `/orders/:id/items/:itemId` | remover item pendente |
 | POST | `/orders/:id/items/:itemId/cancel` | cancelar item já enviado (dono/gerente) |
 | POST | `/orders/:id/items/:itemId/advance` | cozinha avança um item |
-| POST | `/orders/:id/send` | enviar pendentes à cozinha (devolve as comandas) |
+| POST | `/orders/:id/send` | enviar pendentes à cozinha (devolve as comandas); confirma pedido do QR |
+| POST | `/orders/:id/reject` | recusar pedido do QR ainda não enviado, com `reason` (salão) |
 | POST | `/orders/:id/deliver` | entregar tudo o que está pronto |
 | POST | `/orders/:id/advance` | atalho: envia pendentes ou avança todos os itens |
 | GET | `/orders/:id/tickets` | comandas (`?batch=N`, `?format=text`) |

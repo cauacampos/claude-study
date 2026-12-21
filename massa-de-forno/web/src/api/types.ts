@@ -47,6 +47,9 @@ export interface Order {
   customerName: string | null;
   customerPhone: string | null;
   deliveryAddress: string | null;
+  notes?: string | null;
+  /** "cliente" = feito pelo QR code da mesa (espera o garçom confirmar). */
+  source: "equipe" | "cliente";
   items: OrderItem[];
   totals: OrderTotals;
   createdAt: string;
@@ -200,5 +203,30 @@ export interface PublicMenuItem {
   category: string;
   kind: "simples" | "combo";
   priceCents: number;
-  comboGroups: { name: string; chooseQuantity: number; options: { name: string; extraPriceCents: number }[] }[];
+  comboGroups: {
+    id: number;
+    name: string;
+    chooseQuantity: number;
+    options: { productId: number; name: string; extraPriceCents: number }[];
+  }[];
+}
+
+/** Situação do pedido do QR code como o cliente vê. */
+export type CustomerOrderStatus = "aguardando" | "na_cozinha" | "pronto" | "entregue" | "fechado" | "recusado";
+
+/** Pedido do QR code (POST/GET /public/tables/:código/orders). */
+export interface CustomerOrder {
+  id: number;
+  status: CustomerOrderStatus;
+  items: { name: string; quantity: number; choices: string[]; notes: string | null }[];
+  totalCents: number;
+  createdAt: string;
+}
+
+/** QR code de uma mesa (só dono/gerente). */
+export interface TableQrCode {
+  tableId: number;
+  number: number;
+  status: "livre" | "ocupada" | "reservada" | "inativa";
+  qrToken: string;
 }

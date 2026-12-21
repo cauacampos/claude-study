@@ -20,6 +20,7 @@ import { paymentMethodsRoutes } from "./modules/payment-methods/payment-methods.
 import { cashRoutes } from "./modules/cash/cash.routes.js";
 import { recurringPayablesRoutes } from "./modules/payables/recurring.routes.js";
 import { loyaltyRoutes } from "./modules/loyalty/loyalty.routes.js";
+import { publicRoutes } from "./modules/public/public.routes.js";
 import { requireAuth } from "./http/auth.js";
 
 /** Cria a aplicação HTTP. Recebe o banco por parâmetro para facilitar testes. */
@@ -32,10 +33,8 @@ export function createApp(db: Database) {
     res.json({ status: "ok", app: "Massa de Forno" });
   });
   app.use("/auth", authRoutes(services.users));
-  // Cardápio para os clientes: aberto, sem login, só leitura.
-  app.get("/public/menu", (_req, res) => {
-    res.json(services.products.publicMenu());
-  });
+  // Para os clientes, sem login: cardápio e pedido pelo QR code da mesa.
+  app.use("/public", publicRoutes(services));
 
   // Daqui para baixo, tudo exige login (header Authorization: Bearer <token>).
   app.use(requireAuth(services.users));

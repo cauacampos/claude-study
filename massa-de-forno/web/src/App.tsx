@@ -10,12 +10,16 @@ import type { Role } from "./api/types";
 import { PosPage } from "./pages/pos/PosPage";
 import { CheckoutPage } from "./pages/checkout/CheckoutPage";
 import { CatalogPage } from "./pages/CatalogPage";
+import { TableOrderPage } from "./pages/TableOrderPage";
+import { TableQrPage } from "./pages/TableQrPage";
 
 export function App() {
   return (
     <Routes>
       {/* Cardápio aberto aos clientes, sem login. */}
       <Route path="/" element={<CatalogPage />} />
+      {/* QR code da mesa: o cliente pede sem login (o garçom confirma). */}
+      <Route path="/mesa/:token" element={<TableOrderPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/primeiro-acesso" element={<SetupPage />} />
       <Route
@@ -42,6 +46,8 @@ export function App() {
             </RequireRole>
           }
         />
+        {/* Por enquanto a tela de Mesas é só a dos QR codes (dono/gerente). */}
+        <Route path="mesas" element={<MesasPage />} />
         <Route
           path="caixa"
           element={
@@ -50,7 +56,7 @@ export function App() {
             </RequireRole>
           }
         />
-        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa"].includes(n.to)).map((n) => (
+        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa", "/mesas"].includes(n.to)).map((n) => (
           <Route key={n.to} path={n.to.slice(1)} element={<ComingSoonPage title={n.label} />} />
         ))}
       </Route>
@@ -80,6 +86,12 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   }
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   return children;
+}
+
+/** Mesas: dono/gerente veem os QR codes; o resto da tela ainda vai ser feito. */
+function MesasPage() {
+  const { user } = useAuth();
+  return can(user, ADMIN) ? <TableQrPage /> : <ComingSoonPage title="Mesas" />;
 }
 
 /** Tela restrita a alguns perfis: os outros voltam para o painel. */
