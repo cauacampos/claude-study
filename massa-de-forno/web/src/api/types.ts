@@ -86,3 +86,35 @@ export interface StaffUser extends User {
   lastLoginAt: string | null;
   createdAt: string;
 }
+
+export interface ComboOption {
+  productId: number;
+  productName: string;
+  extraPriceCents: number;
+}
+
+export interface ComboGroup {
+  id: number;
+  name: string;
+  chooseQuantity: number;
+  options: ComboOption[];
+}
+
+export interface Product {
+  id: number;
+  name: string;
+  description: string | null;
+  category: string;
+  kind: "simples" | "combo";
+  priceCents: number;
+  active: boolean;
+  comboGroups: ComboGroup[];
+}
+
+export interface Customer {
+  id: number;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  addressNotes: string | null;
+}

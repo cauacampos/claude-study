@@ -5,7 +5,9 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ComingSoonPage } from "./pages/ComingSoonPage";
 import { SetupPage } from "./pages/SetupPage";
 import { UsersPage } from "./pages/UsersPage";
-import { ADMIN, can, useAuth } from "./auth/AuthContext";
+import { ADMIN, FLOOR, can, useAuth } from "./auth/AuthContext";
+import type { Role } from "./api/types";
+import { PosPage } from "./pages/pos/PosPage";
 
 export function App() {
   return (
@@ -23,12 +25,20 @@ export function App() {
         <Route
           path="usuarios"
           element={
-            <RequireRole>
+            <RequireRole roles={ADMIN}>
               <UsersPage />
             </RequireRole>
           }
         />
-        {NAV.filter((n) => n.to !== "/" && n.to !== "/usuarios").map((n) => (
+        <Route
+          path="pedidos"
+          element={
+            <RequireRole roles={FLOOR}>
+              <PosPage />
+            </RequireRole>
+          }
+        />
+        {NAV.filter((n) => !["/", "/usuarios", "/pedidos"].includes(n.to)).map((n) => (
           <Route key={n.to} path={n.to.slice(1)} element={<ComingSoonPage title={n.label} />} />
         ))}
       </Route>
@@ -45,8 +55,8 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return children;
 }
 
-/** Telas só de dono/gerente: outro perfil volta para o painel. */
-function RequireRole({ children }: { children: React.ReactNode }) {
+/** Tela restrita a alguns perfis: os outros voltam para o painel. */
+function RequireRole({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
   const { user } = useAuth();
-  return can(user, ADMIN) ? children : <Navigate to="/" replace />;
+  return can(user, roles) ? children : <Navigate to="/" replace />;
 }

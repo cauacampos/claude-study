@@ -14,7 +14,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { ADMIN, CASHIER, can, useAuth } from "../auth/AuthContext";
+import { ADMIN, CASHIER, FLOOR, can, useAuth } from "../auth/AuthContext";
 import { ThemeToggle } from "./ThemeToggle";
 import { initials, ROLE_LABEL } from "../lib/format";
 import type { Role } from "../api/types";
@@ -30,7 +30,7 @@ export interface NavItem {
 
 export const NAV: NavItem[] = [
   { to: "/", label: "Painel", icon: LayoutDashboard },
-  { to: "/pedidos", label: "Pedidos", icon: ClipboardList },
+  { to: "/pedidos", label: "Pedidos", icon: ClipboardList, roles: FLOOR },
   { to: "/mesas", label: "Mesas", icon: UtensilsCrossed },
   { to: "/cozinha", label: "Cozinha", icon: ChefHat },
   { to: "/estoque", label: "Estoque", icon: Package },

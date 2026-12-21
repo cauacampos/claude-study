@@ -4,7 +4,8 @@ API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardáp
 contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
 As telas ficam em [`web/`](web/) (React). Já prontas: **primeiro acesso** (cadastro do dono),
-**login**, **painel** e **usuários** (cadastro da equipe); as outras entram aos poucos. Veja [Telas](#telas-web).
+**login**, **painel**, **pedidos (PDV)** e **usuários** (cadastro da equipe); as outras entram
+aos poucos. Veja [Telas](#telas-web).
 
 ## Stack
 
@@ -73,6 +74,20 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   direto. Com o sistema já configurado, a tela só avisa e leva ao login.
 - **Login**: o token fica no navegador; se a sessão expirar (401), volta para o login. Quem não
   tem conta pede ao dono ou gerente (não existe auto-cadastro de funcionário).
+- **Pedidos / PDV** (`/pedidos`, salão, caixa e gestão — a cozinha não vê):
+  - no topo, os **pedidos em aberto** (código, cliente/mesa, itens, tempo, status e valor);
+  - **cardápio** com busca e abas por categoria; cada prato tem ícone (sem foto), descrição,
+    preço e − quantidade +. **Combo** abre uma janela para escolher as opções de cada grupo
+    (com o acréscimo de preço, ex.: suco + R$ 3,00);
+  - **painel do pedido**: Mesa / Balcão / Delivery; na mesa, escolhe a mesa pelo mapa (livre,
+    ocupada — o pedido entra na conta aberta — ou reservada); cliente com busca no cadastro
+    (preenche telefone e endereço); no delivery, telefone, endereço e taxa de entrega são
+    pedidos antes de liberar o botão; observação do pedido e de cada item;
+  - subtotal, taxa de serviço estimada (10% na mesa; o valor final sai na conta), entrega e
+    total; **Enviar para a cozinha** (`send: true`) ou **Salvar** sem enviar;
+  - no celular/tablet o pedido fica numa barra fixa embaixo ("Ver pedido · R$ ...") que abre
+    o painel por cima.
+  - O pagamento ainda não tem tela (próximo passo).
 - **Usuários** (`/usuarios`, só dono e gerente): lista com busca, perfil, situação e último
   acesso; **Novo usuário** (nome, usuário, perfil e senha inicial) e editar (nome, perfil, nova
   senha, ativar/desativar). As regras da API aparecem na tela: só o dono cria ou altera outro
