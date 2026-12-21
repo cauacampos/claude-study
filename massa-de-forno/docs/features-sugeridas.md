@@ -40,10 +40,11 @@ Organizadas por área, com uma prioridade sugerida (⭐ = mais importante para c
 - **Relatório de perdas** — saídas por vencimento/quebra.
 
 ## Financeiro
-- ⭐ **Caixa (abertura e fechamento)** — valor inicial, sangrias, suprimentos e conferência no fim
-  do dia (quanto deveria ter vs. quanto tem).
-- ⭐ **Contas recorrentes** — aluguel, energia etc. gerados todo mês automaticamente.
-- **Taxas da maquininha** — descontar o % do cartão no valor a receber.
+- ✅ **Caixa (abertura e fechamento)** com sangria, suprimento e conferência — feito.
+- ✅ **Contas recorrentes** — feito (geração mensal sem duplicar).
+- ✅ **Formas de pagamento configuráveis e taxas da maquininha** (bruto, taxa e líquido) — feito.
+- **Vários caixas ao mesmo tempo** (ex.: salão e delivery) e troca de operador no turno.
+- **Conciliação do cartão** — conferir o extrato da adquirente com o previsto.
 - **Fluxo de caixa projetado** — saldo previsto para os próximos 30 dias.
 - **DRE simplificado** — faturamento, CMV, despesas e lucro do mês.
 - **Pagamento parcial** de contas a pagar/receber.

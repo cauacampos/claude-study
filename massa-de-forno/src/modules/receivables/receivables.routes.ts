@@ -18,7 +18,7 @@ export function receivablesRoutes(service: ReceivablesService): Router {
     res.status(201).json(service.create(req.body));
   });
   r.post("/:id/receive", (req, res) => {
-    res.json(service.receive(idParam.parse(req.params.id)));
+    res.json(service.receive(idParam.parse(req.params.id), req.body ?? {}));
   });
   r.post("/:id/cancel", (req, res) => {
     res.json(service.cancel(idParam.parse(req.params.id)));

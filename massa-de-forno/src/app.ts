@@ -16,6 +16,9 @@ import { authRoutes, usersRoutes } from "./modules/users/users.routes.js";
 import { customersRoutes } from "./modules/customers/customers.routes.js";
 import { suppliersRoutes } from "./modules/suppliers/suppliers.routes.js";
 import { purchasesRoutes } from "./modules/purchases/purchases.routes.js";
+import { paymentMethodsRoutes } from "./modules/payment-methods/payment-methods.routes.js";
+import { cashRoutes } from "./modules/cash/cash.routes.js";
+import { recurringPayablesRoutes } from "./modules/payables/recurring.routes.js";
 import { requireAuth } from "./http/auth.js";
 
 /** Cria a aplicação HTTP. Recebe o banco por parâmetro para facilitar testes. */
@@ -41,6 +44,9 @@ export function createApp(db: Database) {
   app.use("/orders", ordersRoutes(services.orders));
   app.use("/kitchen", kitchenRoutes(services.orders));
   app.use("/bills", billsRoutes(services.bills));
+  app.use("/recurring-payables", recurringPayablesRoutes(services.recurringPayables));
+  app.use("/payment-methods", paymentMethodsRoutes(services.paymentMethods));
+  app.use("/cash", cashRoutes(services.cash));
   app.use("/payables", payablesRoutes(services.payables));
   app.use("/receivables", receivablesRoutes(services.receivables));
   app.use("/reports", reportsRoutes(services.reports));

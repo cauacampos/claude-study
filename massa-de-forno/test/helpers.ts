@@ -25,6 +25,8 @@ export function setup() {
   });
   const mesa1 = s.tables.create({ number: 1, seats: 4 });
   const mesa2 = s.tables.create({ number: 2, seats: 2 });
+  // Pagamentos só são aceitos com o caixa aberto
+  s.cash.open({ openingCents: 10000 });
   return { db, s, massa, queijo, refri, lasanha, refrigerante, mesa1, mesa2 };
 }
 

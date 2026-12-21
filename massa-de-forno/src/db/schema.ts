@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -311,12 +311,84 @@ CREATE TABLE IF NOT EXISTS purchase_order_items (
   batch_code         TEXT
 );
 
+-- ---------------------------------------------------------------------------
+-- FINANCEIRO
+-- ---------------------------------------------------------------------------
+-- Formas de pagamento configuráveis: taxa da maquininha e prazo para o dinheiro cair.
+CREATE TABLE IF NOT EXISTS payment_methods (
+  code               TEXT    PRIMARY KEY,        -- ex.: pix, cartao_credito, vale_refeicao
+  name               TEXT    NOT NULL,
+  fee_percent        REAL    NOT NULL DEFAULT 0 CHECK (fee_percent >= 0 AND fee_percent < 100),
+  settlement_days    INTEGER,                    -- dias até cair na conta; NULL = data informada no pagamento
+  is_cash            INTEGER NOT NULL DEFAULT 0, -- entra na gaveta do caixa (dinheiro)
+  requires_customer  INTEGER NOT NULL DEFAULT 0, -- exige cliente identificado (fiado)
+  active             INTEGER NOT NULL DEFAULT 1,
+  position           INTEGER NOT NULL DEFAULT 0,
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT    NOT NULL
+);
+INSERT OR IGNORE INTO payment_methods (code, name, fee_percent, settlement_days, is_cash, requires_customer, position, created_at, updated_at) VALUES
+  ('dinheiro',       'Dinheiro',           0,    0,    1, 0, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  ('pix',            'Pix',                0,    0,    0, 0, 2, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  ('cartao_debito',  'Cartão de débito',   1.5,  1,    0, 0, 3, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  ('cartao_credito', 'Cartão de crédito',  3.5,  30,   0, 0, 4, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  ('fiado',          'Fiado',              0,    30,   0, 1, 5, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  ('outros',         'Outros',             0,    NULL, 0, 0, 6, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+
+-- Caixa: um turno de cada vez. Toda venda é registrada no caixa aberto.
+CREATE TABLE IF NOT EXISTS cash_sessions (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  status            TEXT    NOT NULL DEFAULT 'aberto' CHECK (status IN ('aberto','fechado')),
+  opening_cents     INTEGER NOT NULL CHECK (opening_cents >= 0), -- troco inicial
+  expected_cents    INTEGER,  -- dinheiro que deveria estar na gaveta (calculado no fechamento)
+  counted_cents     INTEGER,  -- dinheiro contado no fechamento
+  difference_cents  INTEGER,  -- contado - esperado (negativo = falta)
+  notes             TEXT,
+  opened_by         INTEGER REFERENCES users(id),
+  opened_at         TEXT    NOT NULL,
+  closed_by         INTEGER REFERENCES users(id),
+  closed_at         TEXT
+);
+-- Só um caixa aberto por vez
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_one_open ON cash_sessions(status) WHERE status = 'aberto';
+
+-- Movimentos do caixa: vendas (todas as formas), recebimentos de fiado, sangrias e suprimentos.
+CREATE TABLE IF NOT EXISTS cash_movements (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id      INTEGER NOT NULL REFERENCES cash_sessions(id),
+  type            TEXT    NOT NULL CHECK (type IN ('venda','recebimento','sangria','suprimento')),
+  payment_method  TEXT    REFERENCES payment_methods(code),
+  amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
+  description     TEXT,
+  receivable_id   INTEGER REFERENCES receivables(id),
+  user_id         INTEGER REFERENCES users(id),
+  created_at      TEXT    NOT NULL
+);
+
+-- Contas recorrentes (aluguel, energia, salários...): modelos que geram uma conta a pagar por mês.
+CREATE TABLE IF NOT EXISTS recurring_payables (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  description   TEXT    NOT NULL,
+  supplier_id   INTEGER REFERENCES suppliers(id),
+  category      TEXT    NOT NULL,
+  amount_cents  INTEGER NOT NULL CHECK (amount_cents > 0),
+  day_of_month  INTEGER NOT NULL CHECK (day_of_month BETWEEN 1 AND 31), -- 31 = último dia do mês
+  start_month   TEXT    NOT NULL, -- YYYY-MM
+  end_month     TEXT,             -- YYYY-MM (opcional)
+  active        INTEGER NOT NULL DEFAULT 1,
+  notes         TEXT,
+  created_at    TEXT    NOT NULL,
+  updated_at    TEXT    NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS payables (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   description   TEXT    NOT NULL,
   supplier      TEXT,
   supplier_id   INTEGER REFERENCES suppliers(id),
   purchase_order_id INTEGER REFERENCES purchase_orders(id),
+  recurring_id  INTEGER REFERENCES recurring_payables(id),
+  reference_month TEXT, -- YYYY-MM, para contas geradas por recorrência
   category      TEXT    NOT NULL
                 CHECK (category IN ('fornecedor','aluguel','energia','agua','gas','salario','imposto','manutencao','outros')),
   amount_cents  INTEGER NOT NULL CHECK (amount_cents > 0),
@@ -335,9 +407,11 @@ CREATE TABLE IF NOT EXISTS receivables (
   bill_id         INTEGER REFERENCES table_bills(id), -- pagamento de conta de mesa
   tab_id          INTEGER REFERENCES bill_tabs(id),   -- pagamento de uma comanda individual
   customer_id     INTEGER REFERENCES customers(id),
-  payment_method  TEXT    NOT NULL
-                  CHECK (payment_method IN ('dinheiro','pix','cartao_debito','cartao_credito','fiado','outros')),
-  amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
+  payment_method  TEXT    NOT NULL REFERENCES payment_methods(code),
+  amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0), -- valor bruto pago pelo cliente
+  fee_cents       INTEGER NOT NULL DEFAULT 0,                -- taxa da forma de pagamento
+  net_cents       INTEGER NOT NULL,                          -- o que de fato entra (bruto - taxa)
+  cash_session_id INTEGER REFERENCES cash_sessions(id),     -- caixa em que a venda foi registrada
   due_date        TEXT    NOT NULL, -- YYYY-MM-DD (data prevista de recebimento)
   status          TEXT    NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','recebida','cancelada')),
   received_at     TEXT,
@@ -355,6 +429,7 @@ CREATE INDEX IF NOT EXISTS idx_order_items_order   ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_status  ON order_items(status);
 CREATE INDEX IF NOT EXISTS idx_movements_ingredient ON ingredient_movements(ingredient_id);
 CREATE INDEX IF NOT EXISTS idx_payables_due        ON payables(status, due_date);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payables_recurring ON payables(recurring_id, reference_month) WHERE recurring_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_batches_fefo        ON ingredient_batches(ingredient_id, remaining, expires_at);
 CREATE INDEX IF NOT EXISTS idx_po_items            ON purchase_order_items(purchase_order_id);
 CREATE INDEX IF NOT EXISTS idx_receivables_due     ON receivables(status, due_date);

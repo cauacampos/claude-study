@@ -33,6 +33,7 @@ export async function startApi() {
   for (const role of ["gerente", "caixa", "garcom", "cozinha"] as const) {
     services.users.create({ name: role, username: role, password: PASSWORD, role }, dono);
   }
+  services.cash.open({ openingCents: 10000 }, dono.id);
 
   const tokens = new Map<Role, string>();
   const as = async (role: Role) => {

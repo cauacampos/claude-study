@@ -1,57 +1,36 @@
 import { z } from "zod";
-import type { Database } from "../../db/connection.js";
+import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { addDays, nowIso, today } from "../../shared/dates.js";
 import { dateOnly, positiveCents } from "../../shared/validation.js";
-
-export const PAYMENT_METHODS = ["dinheiro", "pix", "cartao_debito", "cartao_credito", "fiado", "outros"] as const;
-export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+import type { PaymentMethodsService } from "../payment-methods/payment-methods.service.js";
+import type { CashService } from "../cash/cash.service.js";
 
 /**
- * Quantos dias cada forma de pagamento leva para cair na conta.
- * Dinheiro e Pix caem na hora (conta já nasce "recebida").
- * Ajuste conforme o contrato com a maquininha.
+ * Lista de pagamentos usada para fechar um pedido de balcão/delivery ou uma conta de mesa.
+ * `method` é o código de uma forma de pagamento cadastrada (ver /payment-methods).
  */
-export const SETTLEMENT_DAYS: Record<PaymentMethod, number | null> = {
-  dinheiro: 0,
-  pix: 0,
-  cartao_debito: 1,
-  cartao_credito: 30,
-  fiado: 30, // cliente "pendura" a conta; prazo padrão
-  outros: null, // exige data informada
-};
-
-/** Lista de pagamentos usada para fechar um pedido de balcão/delivery ou uma conta de mesa. */
 export const paymentsSchema = z.array(
   z.object({
-    method: z.enum(PAYMENT_METHODS),
+    method: z.string().trim().min(1),
     amountCents: positiveCents,
-    dueDate: dateOnly.optional(), // para "fiado"/"outros": quando o cliente vai pagar
+    dueDate: dateOnly.optional(), // para fiado/"outros": quando o cliente vai pagar
   }),
 );
 export type PaymentInput = z.infer<typeof paymentsSchema>[number];
 
-/** Confere se os pagamentos fecham exatamente o total e se cada forma tem o que precisa. */
-export function assertPaymentsMatch(payments: PaymentInput[], totalCents: number, customerName: string | null): void {
-  const paid = payments.reduce((sum, p) => sum + p.amountCents, 0);
-  if (paid !== totalCents) {
-    throw new AppError(`Pagamentos somam ${paid} centavos, mas o total é ${totalCents}`);
-  }
-  if (payments.some((p) => p.method === "fiado") && !customerName) {
-    throw new AppError("Para pagamento fiado, informe o nome do cliente");
-  }
-  if (payments.some((p) => p.method === "outros" && !p.dueDate)) {
-    throw new AppError('Pagamento "outros" exige dueDate');
-  }
-}
-
 export const createReceivableSchema = z.object({
   description: z.string().trim().min(1),
-  paymentMethod: z.enum(PAYMENT_METHODS),
+  paymentMethod: z.string().trim().min(1),
   amountCents: positiveCents,
   dueDate: dateOnly,
   customerName: z.string().trim().optional(),
   notes: z.string().trim().optional(),
+});
+
+/** Recebimento. `paymentMethod` informado = o cliente pagou no caixa (ex.: quitou o fiado em dinheiro). */
+export const receiveSchema = z.object({
+  paymentMethod: z.string().trim().min(1).optional(),
 });
 
 export const receivableFiltersSchema = z.object({
@@ -67,8 +46,14 @@ export interface Receivable {
   billId: number | null;
   tabId: number | null;
   customerId: number | null;
-  paymentMethod: PaymentMethod;
+  paymentMethod: string;
+  /** Valor bruto pago pelo cliente. */
   amountCents: number;
+  /** Taxa da forma de pagamento (maquininha, app). */
+  feeCents: number;
+  /** O que de fato entra: bruto - taxa. */
+  netCents: number;
+  cashSessionId: number | null;
   dueDate: string;
   status: "pendente" | "recebida" | "cancelada";
   overdue: boolean;
@@ -82,7 +67,31 @@ export interface Receivable {
 type Row = Record<string, any>;
 
 export class ReceivablesService {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    private readonly deps: { paymentMethods: PaymentMethodsService; cash: CashService },
+  ) {}
+
+  /**
+   * Confere se os pagamentos fecham exatamente o total e se cada forma de
+   * pagamento existe, está ativa e tem o que precisa (cliente no fiado, data
+   * quando a forma não tem prazo fixo).
+   */
+  assertPayments(payments: PaymentInput[], totalCents: number, customerName: string | null): void {
+    const paid = payments.reduce((sum, p) => sum + p.amountCents, 0);
+    if (paid !== totalCents) {
+      throw new AppError(`Pagamentos somam ${paid} centavos, mas o total é ${totalCents}`);
+    }
+    for (const p of payments) {
+      const m = this.deps.paymentMethods.usable(p.method);
+      if (m.requiresCustomer && !customerName) {
+        throw new AppError(`Para pagamento "${m.name}", informe o nome do cliente`);
+      }
+      if (m.settlementDays === null && !p.dueDate) {
+        throw new AppError(`Pagamento "${m.name}" exige dueDate`);
+      }
+    }
+  }
 
   list(input: z.input<typeof receivableFiltersSchema> = {}): Receivable[] {
     const f = receivableFiltersSchema.parse(input);
@@ -118,20 +127,35 @@ export class ReceivablesService {
   /** Lançamento manual (ex.: encomenda de evento, venda fora do salão). */
   create(input: z.input<typeof createReceivableSchema>): Receivable {
     const d = createReceivableSchema.parse(input);
+    const method = this.deps.paymentMethods.usable(d.paymentMethod);
+    const fee = this.deps.paymentMethods.feeFor(method, d.amountCents);
     const now = nowIso();
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO receivables (description, payment_method, amount_cents, due_date, customer_name, notes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO receivables (description, payment_method, amount_cents, fee_cents, net_cents, due_date, customer_name,
+           notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(d.description, d.paymentMethod, d.amountCents, d.dueDate, d.customerName ?? null, d.notes ?? null, now, now);
+      .run(
+        d.description,
+        method.code,
+        d.amountCents,
+        fee,
+        d.amountCents - fee,
+        d.dueDate,
+        d.customerName ?? null,
+        d.notes ?? null,
+        now,
+        now,
+      );
     return this.get(Number(lastInsertRowid));
   }
 
   /**
    * Cria a conta a receber de uma venda: pagamento de um pedido de balcão/delivery
-   * (orderId) ou de uma conta de mesa (billId). Dinheiro/Pix já nascem
-   * recebidos; cartão e fiado ficam pendentes até a data prevista.
+   * (orderId) ou de uma conta de mesa (billId). Formas com prazo 0 (dinheiro,
+   * Pix) já nascem recebidas; cartão e fiado ficam pendentes até a data
+   * prevista. Todo pagamento entra no caixa aberto (sem caixa, é recusado).
    */
   createFromSale(params: {
     description: string;
@@ -139,45 +163,88 @@ export class ReceivablesService {
     billId?: number;
     tabId?: number | null;
     customerId?: number | null;
-    paymentMethod: PaymentMethod;
+    paymentMethod: string;
     amountCents: number;
     customerName: string | null;
     dueDate?: string;
   }): Receivable {
-    const days = SETTLEMENT_DAYS[params.paymentMethod];
-    const dueDate = params.dueDate ?? addDays(today(), days ?? 0);
-    const receivedNow = days === 0;
-    const now = nowIso();
-    const { lastInsertRowid } = this.db
-      .prepare(
-        `INSERT INTO receivables (description, order_id, bill_id, tab_id, customer_id, payment_method, amount_cents, due_date,
+    return transaction(this.db, () => {
+      const method = this.deps.paymentMethods.usable(params.paymentMethod);
+      const days = method.settlementDays;
+      const dueDate = params.dueDate ?? addDays(today(), days ?? 0);
+      const receivedNow = days === 0;
+      const fee = this.deps.paymentMethods.feeFor(method, params.amountCents);
+      const sessionId = this.deps.cash.requireOpen().id;
+      const now = nowIso();
+      const { lastInsertRowid } = this.db
+        .prepare(
+          `INSERT INTO receivables (description, order_id, bill_id, tab_id, customer_id, payment_method, amount_cents,
+                                  fee_cents, net_cents, cash_session_id, due_date,
                                   status, received_at, customer_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        params.description,
-        params.orderId ?? null,
-        params.billId ?? null,
-        params.tabId ?? null,
-        params.customerId ?? null,
-        params.paymentMethod,
-        params.amountCents,
-        dueDate,
-        receivedNow ? "recebida" : "pendente",
-        receivedNow ? now : null,
-        params.customerName,
-        now,
-        now,
-      );
-    return this.get(Number(lastInsertRowid));
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          params.description,
+          params.orderId ?? null,
+          params.billId ?? null,
+          params.tabId ?? null,
+          params.customerId ?? null,
+          method.code,
+          params.amountCents,
+          fee,
+          params.amountCents - fee,
+          sessionId,
+          dueDate,
+          receivedNow ? "recebida" : "pendente",
+          receivedNow ? now : null,
+          params.customerName,
+          now,
+          now,
+        );
+      const id = Number(lastInsertRowid);
+      this.deps.cash.registerEntry({
+        type: "venda",
+        paymentMethod: method.code,
+        amountCents: params.amountCents,
+        description: params.description,
+        receivableId: id,
+      });
+      return this.get(id);
+    });
   }
 
-  receive(id: number): Receivable {
-    const r = this.get(id);
-    if (r.status !== "pendente") throw new ConflictError(`Conta a receber ${id} está "${r.status}"`);
-    const now = nowIso();
-    this.db.prepare("UPDATE receivables SET status = 'recebida', received_at = ?, updated_at = ? WHERE id = ?").run(now, now, id);
-    return this.get(id);
+  /**
+   * Dá baixa numa conta a receber.
+   * - Sem `paymentMethod`: o dinheiro caiu na conta (ex.: repasse do cartão).
+   * - Com `paymentMethod`: o cliente veio pagar (ex.: quitou o fiado). A forma
+   *   e a taxa passam a ser as do pagamento real, e ele entra no caixa aberto.
+   */
+  receive(id: number, input: z.input<typeof receiveSchema> = {}): Receivable {
+    const d = receiveSchema.parse(input);
+    return transaction(this.db, () => {
+      const r = this.get(id);
+      if (r.status !== "pendente") throw new ConflictError(`Conta a receber ${id} está "${r.status}"`);
+      const now = nowIso();
+      if (d.paymentMethod) {
+        const method = this.deps.paymentMethods.usable(d.paymentMethod);
+        if (method.requiresCustomer) throw new AppError(`"${method.name}" não quita uma conta`);
+        const fee = this.deps.paymentMethods.feeFor(method, r.amountCents);
+        this.deps.cash.registerEntry({
+          type: "recebimento",
+          paymentMethod: method.code,
+          amountCents: r.amountCents,
+          description: `Recebimento: ${r.description}`,
+          receivableId: id,
+        });
+        this.db
+          .prepare("UPDATE receivables SET payment_method = ?, fee_cents = ?, net_cents = ? WHERE id = ?")
+          .run(method.code, fee, r.amountCents - fee, id);
+      }
+      this.db
+        .prepare("UPDATE receivables SET status = 'recebida', received_at = ?, updated_at = ? WHERE id = ?")
+        .run(now, now, id);
+      return this.get(id);
+    });
   }
 
   cancel(id: number): Receivable {
@@ -198,6 +265,9 @@ function toReceivable(r: Row): Receivable {
     customerId: r.customer_id,
     paymentMethod: r.payment_method,
     amountCents: r.amount_cents,
+    feeCents: r.fee_cents,
+    netCents: r.net_cents,
+    cashSessionId: r.cash_session_id,
     dueDate: r.due_date,
     status: r.status,
     overdue: r.status === "pendente" && r.due_date < today(),

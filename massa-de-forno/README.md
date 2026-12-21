@@ -98,8 +98,10 @@ src/
     bills/             # conta da mesa: comandas, pagamentos parciais, juntar/dividir mesas
     customers/         # cadastro de clientes
     orders/            # pedidos (o "coração" do sistema)
-    payables/          # contas a pagar
+    payables/          # contas a pagar e contas recorrentes
     receivables/       # contas a receber
+    payment-methods/   # formas de pagamento (taxa, prazo)
+    cash/              # caixa: abertura, sangria, suprimento, fechamento
     reports/           # resumo do período
 test/                  # testes (banco em memória)
 docs/                  # documentação extra
@@ -292,18 +294,59 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - Cancelar o pedido (dono/gerente) exige motivo, cancela todos os itens e não devolve ao
   estoque o que já foi preparado. Na mesa, cancelar um pedido não libera a mesa.
 
+### Formas de pagamento
+- Ficam numa tabela editável (`/payment-methods`). Cada forma tem **taxa** (% da maquininha ou
+  do app de vale), **prazo** para o dinheiro cair, se é **dinheiro em espécie** (entra na
+  gaveta do caixa) e se **exige cliente** (fiado).
+- Já vêm cadastradas (taxas e prazos são exemplos; ajuste ao seu contrato):
+
+  | código | taxa | prazo | observação |
+  |---|---|---|---|
+  | `dinheiro` | 0% | na hora | entra na gaveta |
+  | `pix` | 0% | na hora | |
+  | `cartao_debito` | 1,5% | D+1 | |
+  | `cartao_credito` | 3,5% | D+30 | |
+  | `fiado` | 0% | D+30 | exige nome do cliente |
+  | `outros` | 0% | data informada (`dueDate`) | |
+
+- Dá para criar outras (ex.: `vale_refeicao` com 6% e D+30) e desativar as que não usa.
+  Mudar taxa ou prazo vale para os próximos pagamentos.
+
+### Caixa
+- **Nenhum pagamento é aceito com o caixa fechado.** Abra o turno com o troco inicial:
+  `POST /cash/open {"openingCents":20000}`. Só existe um caixa aberto por vez.
+- Todo pagamento (mesa, balcão, delivery, de qualquer forma) é registrado no caixa aberto.
+- **Sangria** (`POST /cash/withdrawals`): retirada de dinheiro da gaveta (não pode passar do
+  que tem). **Suprimento** (`POST /cash/deposits`): reforço de troco.
+- **Fechamento** (`POST /cash/close {"countedCents":...}`): informa o dinheiro contado e o
+  sistema mostra o **esperado** (troco + entradas em dinheiro + suprimentos − sangrias) e a
+  **diferença** (negativa = faltou). O resumo traz o total por forma de pagamento.
+- `GET /cash/current` mostra o caixa aberto com os totais até agora. O histórico de caixas
+  (`/cash/sessions`) é só para dono/gerente.
+
 ### Contas a receber
 - Geradas automaticamente ao pagar uma conta de mesa ou um pedido de balcão/delivery, uma por
-  forma de pagamento:
-  - `dinheiro` / `pix` → já nasce **recebida**
-  - `cartao_debito` → pendente, previsão D+1
-  - `cartao_credito` → pendente, previsão D+30
-  - `fiado` → pendente, D+30 (exige nome do cliente)
+  forma de pagamento. Formas com prazo 0 (dinheiro, Pix) já nascem **recebidas**; as demais
+  ficam pendentes até a data prevista.
+- Cada conta guarda o valor **bruto**, a **taxa** (`feeCents`) e o **líquido** (`netCents`).
+- Dar baixa (`POST /receivables/:id/receive`):
+  - sem corpo: o dinheiro caiu na conta (ex.: repasse do cartão);
+  - com `{"paymentMethod":"dinheiro"}`: o cliente veio pagar (ex.: quitou o fiado). Entra no
+    caixa aberto como recebimento, e a forma/taxa passam a ser as do pagamento real.
 - Também podem ser lançadas manualmente (ex.: encomenda para festa).
 
 ### Contas a pagar
 - Categorias: fornecedor, aluguel, energia, água, gás, salário, imposto, manutenção, outros.
 - "Vencida" é calculado: pendente com vencimento antes de hoje (`?status=vencida`).
+
+### Contas recorrentes
+- Modelos de contas fixas (aluguel, energia, folha...) com valor, **dia do vencimento** e
+  período (`startMonth`, `endMonth` opcional, no formato AAAA-MM).
+- `POST /recurring-payables/generate {"month":"2027-01","months":3}` gera as contas a pagar
+  desses meses (padrão: só o mês atual). **Não duplica**: cada modelo gera no máximo uma conta
+  por mês, então pode rodar quantas vezes quiser (ex.: todo dia 1º).
+- Dia 31 (ou 29/30) em mês mais curto vence no último dia do mês.
+- Reajustar o valor muda só os próximos meses; desativar o modelo para de gerar.
 - Pode apontar um fornecedor cadastrado (`supplierId`). As geradas pelo recebimento de compra
   trazem `purchaseOrderId`.
 
@@ -375,7 +418,17 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 | GET/PATCH | `/payables/:id` | ver / editar (só pendentes) |
 | POST | `/payables/:id/pay` · `/cancel` | pagar / cancelar |
 | GET/POST | `/receivables` | listar / lançar manualmente |
-| POST | `/receivables/:id/receive` · `/cancel` | dar baixa / cancelar |
+| POST | `/receivables/:id/receive` · `/cancel` | dar baixa (`paymentMethod` = pago no caixa) / cancelar |
+| GET/POST | `/recurring-payables` | listar / criar conta recorrente |
+| GET/PATCH | `/recurring-payables/:id` | ver / editar (reajuste, desativar) |
+| POST | `/recurring-payables/generate` | gerar as contas a pagar do(s) mês(es) |
+| GET/POST | `/payment-methods` | listar / criar forma de pagamento |
+| GET/PATCH | `/payment-methods/:code` | ver / editar taxa, prazo, ativar/desativar |
+| GET | `/cash/current` | caixa aberto e totais até agora |
+| POST | `/cash/open` | abrir caixa com o troco inicial |
+| POST | `/cash/withdrawals` · `/deposits` | sangria / suprimento |
+| POST | `/cash/close` | fechar com o dinheiro contado |
+| GET | `/cash/sessions` · `/cash/sessions/:id` | histórico de caixas |
 | GET | `/reports/summary?from=&to=` | vendas (conta de mesa paga = 1 venda), financeiro e estoque baixo |
 
 Erros voltam como `{ "error": "mensagem" }` com status 400 (dados inválidos, com `issues`),
@@ -385,6 +438,13 @@ Erros voltam como `{ "error": "mensagem" }` com status 400 (dados inválidos, co
 Nos exemplos abaixo, `$TOKEN` é o token de um usuário com permissão (ex.: `dono`).
 
 ### Exemplo: um atendimento na mesa 1
+
+Antes de tudo, o caixa abre o turno (sem caixa aberto, nenhum pagamento é aceito):
+
+```bash
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/cash/open -H 'content-type: application/json' \
+  -d '{"openingCents":20000}'
+```
 
 Primeiro pedido: 2 lasanhas, já enviadas à cozinha. A conta da mesa abre sozinha e a resposta
 traz as comandas.

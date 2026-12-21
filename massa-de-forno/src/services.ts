@@ -10,6 +10,9 @@ import { UsersService } from "./modules/users/users.service.js";
 import { CustomersService } from "./modules/customers/customers.service.js";
 import { SuppliersService } from "./modules/suppliers/suppliers.service.js";
 import { PurchasesService } from "./modules/purchases/purchases.service.js";
+import { PaymentMethodsService } from "./modules/payment-methods/payment-methods.service.js";
+import { CashService } from "./modules/cash/cash.service.js";
+import { RecurringPayablesService } from "./modules/payables/recurring.service.js";
 import { ReportsService } from "./modules/reports/reports.service.js";
 
 /**
@@ -22,8 +25,11 @@ export function createServices(db: Database) {
   const ingredients = new IngredientsService(db);
   const products = new ProductsService(db);
   const tables = new TablesService(db);
-  const receivables = new ReceivablesService(db);
+  const paymentMethods = new PaymentMethodsService(db);
+  const cash = new CashService(db, { paymentMethods });
+  const receivables = new ReceivablesService(db, { paymentMethods, cash });
   const payables = new PayablesService(db);
+  const recurringPayables = new RecurringPayablesService(db, { payables });
   const orders = new OrdersService(db, { ingredients, products, tables, receivables, customers });
   const bills = new BillsService(db, { tables, orders, receivables, customers });
   const suppliers = new SuppliersService(db);
@@ -39,6 +45,9 @@ export function createServices(db: Database) {
     bills,
     payables,
     receivables,
+    paymentMethods,
+    cash,
+    recurringPayables,
     suppliers,
     purchases,
     reports,

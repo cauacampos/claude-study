@@ -43,6 +43,9 @@ export interface Payable {
   supplierId: number | null;
   /** Pedido de compra que gerou a conta (recebimento de mercadoria). */
   purchaseOrderId: number | null;
+  /** Conta recorrente que gerou esta conta, e o mês de referência (YYYY-MM). */
+  recurringId: number | null;
+  referenceMonth: string | null;
   category: (typeof PAYABLE_CATEGORIES)[number];
   amountCents: number;
   dueDate: string;
@@ -95,21 +98,23 @@ export class PayablesService {
     return toPayable(row);
   }
 
-  create(input: z.input<typeof createPayableSchema>, refs: { purchaseOrderId?: number } = {}): Payable {
+  create(input: z.input<typeof createPayableSchema>, refs: { purchaseOrderId?: number; recurringId?: number; referenceMonth?: string } = {}): Payable {
     const d = createPayableSchema.parse(input);
     const supplier = d.supplierId ? this.supplierName(d.supplierId) : (d.supplier ?? null);
     const now = nowIso();
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO payables (description, supplier, supplier_id, purchase_order_id, category, amount_cents, due_date, notes,
-           created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO payables (description, supplier, supplier_id, purchase_order_id, recurring_id, reference_month,
+           category, amount_cents, due_date, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         d.description,
         supplier,
         d.supplierId ?? null,
         refs.purchaseOrderId ?? null,
+        refs.recurringId ?? null,
+        refs.referenceMonth ?? null,
         d.category,
         d.amountCents,
         d.dueDate,
@@ -177,6 +182,8 @@ function toPayable(r: Row): Payable {
     supplier: r.supplier,
     supplierId: r.supplier_id,
     purchaseOrderId: r.purchase_order_id,
+    recurringId: r.recurring_id,
+    referenceMonth: r.reference_month,
     category: r.category,
     amountCents: r.amount_cents,
     dueDate: r.due_date,

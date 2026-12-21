@@ -7,7 +7,6 @@ import type { TablesService } from "../tables/tables.service.js";
 import type { Order, OrdersService } from "../orders/orders.service.js";
 import type { CustomersService } from "../customers/customers.service.js";
 import {
-  assertPaymentsMatch,
   paymentsSchema,
   type PaymentInput,
   type Receivable,
@@ -253,7 +252,7 @@ export class BillsService {
       if (amount > limit) {
         throw new AppError(`Pagamento de ${amount} centavos é maior que o que falta (${limit})`);
       }
-      assertPaymentsMatch(d.payments, amount, customerName); // valida fiado/"outros"
+      this.deps.receivables.assertPayments(d.payments, amount, customerName); // valida fiado/"outros"
       const receivables = this.registerPayments(bill, d.payments, d.tabId ?? null, customerId, customerName);
       return { bill: this.get(id), receivables };
     });
@@ -305,7 +304,7 @@ export class BillsService {
         if (!d.payments.length) {
           throw new AppError(`Ainda faltam ${bill.totals.remainingCents} centavos para fechar a conta`);
         }
-        assertPaymentsMatch(d.payments, bill.totals.remainingCents, bill.customerName);
+        this.deps.receivables.assertPayments(d.payments, bill.totals.remainingCents, bill.customerName);
         receivables = this.registerPayments(bill, d.payments, null, bill.customerId, bill.customerName);
       } else if (d.payments.length) {
         throw new AppError("A conta já está paga; feche sem pagamentos");

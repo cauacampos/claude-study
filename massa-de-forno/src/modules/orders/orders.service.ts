@@ -8,7 +8,6 @@ import type { ProductsService } from "../products/products.service.js";
 import type { TablesService } from "../tables/tables.service.js";
 import type { CustomersService } from "../customers/customers.service.js";
 import {
-  assertPaymentsMatch,
   paymentsSchema,
   type ReceivablesService,
   type Receivable,
@@ -540,7 +539,7 @@ export class OrdersService {
       }
       if (o.totals.totalCents < 0) throw new AppError("Desconto maior que o valor do pedido");
 
-      assertPaymentsMatch(d.payments, o.totals.totalCents, o.customerName);
+      this.deps.receivables.assertPayments(d.payments, o.totals.totalCents, o.customerName);
 
       // Pagou no balcão: o que ainda não foi para a cozinha vai agora.
       this.sendPending(orderId);

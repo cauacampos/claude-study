@@ -155,8 +155,14 @@ transaction(db, () => {
 
   for (let n = 1; n <= 8; n++) s.tables.create({ number: n, seats: n <= 4 ? 4 : 2 });
 
-  s.payables.create({ description: "Aluguel do salão", category: "aluguel", amountCents: 450000, dueDate: addDays(t, 10) });
-  s.payables.create({ description: "Conta de energia", category: "energia", amountCents: 89000, dueDate: addDays(t, 5) });
+  // Contas fixas do mês: modelos recorrentes que geram as contas a pagar
+  s.recurringPayables.create({ description: "Aluguel do salão", category: "aluguel", amountCents: 450000, dayOfMonth: 10 });
+  s.recurringPayables.create({ description: "Conta de energia", category: "energia", amountCents: 89000, dayOfMonth: 15 });
+  s.recurringPayables.create({ description: "Internet", category: "outros", amountCents: 14990, dayOfMonth: 20 });
+  s.recurringPayables.create({ description: "Folha de pagamento", category: "salario", amountCents: 1800000, dayOfMonth: 5 });
+  s.recurringPayables.generate({ months: 2 }); // mês atual e o próximo
+  // Vale-refeição com taxa, como exemplo de forma de pagamento personalizada
+  s.paymentMethods.create({ code: "vale_refeicao", name: "Vale-refeição", feePercent: 6, settlementDays: 30, position: 7 });
   s.payables.create({
     description: "Compra de queijos",
     supplierId: laticinios.id,
@@ -167,5 +173,6 @@ transaction(db, () => {
 });
 
 console.log(`Banco populado em ${DB_PATH}`);
+console.log("Caixa fechado: abra com POST /cash/open antes de receber pagamentos.");
 console.log(`Usuários: dono, gerente, caixa, joao (garçom), cozinha — senha "${SEED_PASSWORD}"`);
 db.close();
