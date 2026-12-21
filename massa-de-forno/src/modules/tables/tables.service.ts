@@ -30,7 +30,7 @@ export interface RestaurantTable {
   number: number;
   seats: number;
   status: TableStatus;
-  /** Conta aberta na mesa (null se a mesa não está em atendimento). */
+  /** Conta aberta na mesa (null se a mesa não está em atendimento). Mesa juntada aponta para a conta da mesa principal. */
   openBillId: number | null;
   createdAt: string;
   updatedAt: string;
@@ -95,15 +95,21 @@ export class TablesService {
    * Abre uma conta na mesa (clientes sentaram) e marca a mesa como ocupada.
    * Mesa reservada pode ser aberta: significa que o cliente da reserva chegou.
    */
-  openBill(id: number, data: { customerName?: string; notes?: string } = {}, userId: number | null = null): number {
+  openBill(
+    id: number,
+    data: { customerId?: number; customerName?: string; notes?: string } = {},
+    userId: number | null = null,
+  ): number {
     const table = this.get(id);
     if (table.status === "inativa") throw new AppError(`Mesa ${table.number} está inativa`);
     if (table.openBillId) {
       throw new ConflictError(`Mesa ${table.number} já tem a conta #${table.openBillId} aberta`);
     }
     const { lastInsertRowid } = this.db
-      .prepare("INSERT INTO table_bills (table_id, customer_name, notes, opened_by, opened_at) VALUES (?, ?, ?, ?, ?)")
-      .run(id, data.customerName ?? null, data.notes ?? null, userId, nowIso());
+      .prepare(
+        "INSERT INTO table_bills (table_id, customer_id, customer_name, notes, opened_by, opened_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(id, data.customerId ?? null, data.customerName ?? null, data.notes ?? null, userId, nowIso());
     this.writeStatus(id, "ocupada");
     return Number(lastInsertRowid);
   }
@@ -114,9 +120,12 @@ export class TablesService {
   }
 
   private baseSelect(): string {
+    // A conta aberta da mesa: aquela em que ela é a mesa principal ou em que foi juntada.
     return `SELECT t.*, (
               SELECT b.id FROM table_bills b
-              WHERE b.table_id = t.id AND b.status = 'aberta'
+              WHERE b.status = 'aberta' AND (
+                b.table_id = t.id OR EXISTS (SELECT 1 FROM bill_tables bt WHERE bt.bill_id = b.id AND bt.table_id = t.id)
+              )
               ORDER BY b.id DESC LIMIT 1
             ) AS open_bill_id
             FROM tables t`;

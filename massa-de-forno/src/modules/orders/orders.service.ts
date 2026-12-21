@@ -6,6 +6,7 @@ import { cents, dateOnly } from "../../shared/validation.js";
 import type { IngredientsService } from "../ingredients/ingredients.service.js";
 import type { ProductsService } from "../products/products.service.js";
 import type { TablesService } from "../tables/tables.service.js";
+import type { CustomersService } from "../customers/customers.service.js";
 import {
   assertPaymentsMatch,
   paymentsSchema,
@@ -90,6 +91,10 @@ export const createOrderSchema = z
   .object({
     type: z.enum(ORDER_TYPES),
     tableId: z.number().int().positive().optional(),
+    /** Comanda individual dentro da conta da mesa (opcional). */
+    tabId: z.number().int().positive().optional(),
+    /** Cliente cadastrado: nome, telefone e endereço vêm do cadastro se não forem informados. */
+    customerId: z.number().int().positive().optional(),
     customerName: z.string().trim().optional(),
     customerPhone: z.string().trim().optional(),
     deliveryAddress: z.string().trim().optional(),
@@ -114,19 +119,25 @@ export const createOrderSchema = z
         message: "Na mesa, a taxa de serviço é definida na conta da mesa",
       });
     }
-    if (o.type === "delivery") {
+    if (o.type !== "mesa" && o.tabId) {
+      ctx.addIssue({ code: "custom", path: ["tabId"], message: "Comanda individual só existe em pedidos de mesa" });
+    }
+    // Com cliente cadastrado, endereço e telefone podem vir do cadastro (conferido no serviço).
+    if (o.type === "delivery" && !o.customerId) {
       if (!o.deliveryAddress) {
         ctx.addIssue({ code: "custom", path: ["deliveryAddress"], message: "Delivery exige endereço" });
       }
       if (!o.customerPhone) {
         ctx.addIssue({ code: "custom", path: ["customerPhone"], message: "Delivery exige telefone" });
       }
-    } else if (o.deliveryAddress || o.deliveryFeeCents) {
+    } else if (o.type !== "delivery" && (o.deliveryAddress || o.deliveryFeeCents)) {
       ctx.addIssue({ code: "custom", path: ["type"], message: "Endereço/taxa de entrega só em delivery" });
     }
   });
 
 export const updateOrderSchema = z.object({
+  tabId: z.number().int().positive().nullable().optional(), // mudar o pedido de comanda (mesa)
+  customerId: z.number().int().positive().nullable().optional(),
   customerName: z.string().trim().nullable().optional(),
   customerPhone: z.string().trim().nullable().optional(),
   deliveryAddress: z.string().trim().optional(),
@@ -209,6 +220,8 @@ export interface Order {
   status: OrderStatus;
   tableId: number | null;
   billId: number | null;
+  tabId: number | null;
+  customerId: number | null;
   customerName: string | null;
   customerPhone: string | null;
   deliveryAddress: string | null;
@@ -264,6 +277,7 @@ export class OrdersService {
       products: ProductsService;
       tables: TablesService;
       receivables: ReceivablesService;
+      customers: CustomersService;
     },
   ) {}
 
@@ -305,22 +319,38 @@ export class OrdersService {
   create(input: z.input<typeof createOrderSchema>, userId: number | null = null): Order {
     const d = createOrderSchema.parse(input);
     return transaction(this.db, () => {
+      // Cliente cadastrado completa nome, telefone e endereço que não vieram no pedido.
+      const customer = d.customerId ? this.deps.customers.get(d.customerId) : null;
+      const customerName = d.customerName ?? customer?.name ?? null;
+      const customerPhone = d.customerPhone ?? customer?.phone ?? null;
+      const deliveryAddress =
+        d.deliveryAddress ??
+        (d.type === "delivery" && customer?.address
+          ? [customer.address, customer.addressNotes].filter(Boolean).join(" - ")
+          : null);
+      if (d.type === "delivery" && (!deliveryAddress || !customerPhone)) {
+        throw new AppError("Delivery exige endereço e telefone (informe no pedido ou no cadastro do cliente)");
+      }
+
       // Pedido de mesa entra na conta aberta da mesa (abre uma se for o primeiro).
       const billId = d.type === "mesa" ? this.deps.tables.ensureOpenBill(d.tableId!, userId) : null;
+      if (d.tabId) this.assertTabOfBill(d.tabId, billId!);
       const now = nowIso();
       const { lastInsertRowid } = this.db
         .prepare(
-          `INSERT INTO orders (type, table_id, bill_id, customer_name, customer_phone, delivery_address, delivery_fee_cents,
-                               service_fee_percent, notes, created_by, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO orders (type, table_id, bill_id, tab_id, customer_id, customer_name, customer_phone, delivery_address,
+                               delivery_fee_cents, service_fee_percent, notes, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           d.type,
           d.tableId ?? null,
           billId,
-          d.customerName ?? null,
-          d.customerPhone ?? null,
-          d.deliveryAddress ?? null,
+          d.tabId ?? null,
+          d.customerId ?? null,
+          customerName,
+          customerPhone,
+          deliveryAddress,
           d.deliveryFeeCents ?? 0,
           d.serviceFeePercent ?? 0,
           d.notes ?? null,
@@ -345,13 +375,18 @@ export class OrdersService {
     if (o.type === "mesa" && (d.serviceFeePercent !== undefined || d.discountCents !== undefined)) {
       throw new AppError("Na mesa, taxa de serviço e desconto são definidos na conta da mesa");
     }
+    if (d.tabId !== undefined && o.type !== "mesa") throw new AppError("Comanda individual só existe em pedidos de mesa");
+    if (d.tabId) this.assertTabOfBill(d.tabId, o.billId!);
+    if (d.customerId) this.deps.customers.get(d.customerId);
     this.db
       .prepare(
-        `UPDATE orders SET customer_name = ?, customer_phone = ?, delivery_address = ?, delivery_fee_cents = ?,
-                           service_fee_percent = ?, discount_cents = ?, notes = ?, updated_at = ?
+        `UPDATE orders SET tab_id = ?, customer_id = ?, customer_name = ?, customer_phone = ?, delivery_address = ?,
+                           delivery_fee_cents = ?, service_fee_percent = ?, discount_cents = ?, notes = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
+        d.tabId === undefined ? o.tabId : d.tabId,
+        d.customerId === undefined ? o.customerId : d.customerId,
         d.customerName === undefined ? o.customerName : d.customerName,
         d.customerPhone === undefined ? o.customerPhone : d.customerPhone,
         d.deliveryAddress ?? o.deliveryAddress,
@@ -518,6 +553,7 @@ export class OrdersService {
         this.deps.receivables.createFromSale({
           description: `Pedido #${orderId} (${o.type})`,
           orderId,
+          customerId: o.customerId,
           paymentMethod: p.method,
           amountCents: p.amountCents,
           customerName: o.customerName,
@@ -819,6 +855,12 @@ export class OrdersService {
     return row;
   }
 
+  private assertTabOfBill(tabId: number, billId: number): void {
+    const tab = this.db.prepare("SELECT bill_id FROM bill_tabs WHERE id = ?").get(tabId) as Row | undefined;
+    if (!tab) throw new NotFoundError("Comanda", tabId);
+    if (tab.bill_id !== billId) throw new AppError(`A comanda ${tabId} não é da conta desta mesa`);
+  }
+
   private assertActive(id: number): Order {
     const o = this.get(id);
     if (FINAL_STATUSES.includes(o.status)) throw new ConflictError(`Pedido #${id} já está "${o.status}"`);
@@ -862,6 +904,8 @@ export class OrdersService {
       status: r.status,
       tableId: r.table_id,
       billId: r.bill_id,
+      tabId: r.tab_id,
+      customerId: r.customer_id,
       customerName: r.customer_name,
       customerPhone: r.customer_phone,
       deliveryAddress: r.delivery_address,

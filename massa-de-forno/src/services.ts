@@ -7,6 +7,7 @@ import { PayablesService } from "./modules/payables/payables.service.js";
 import { ReceivablesService } from "./modules/receivables/receivables.service.js";
 import { BillsService } from "./modules/bills/bills.service.js";
 import { UsersService } from "./modules/users/users.service.js";
+import { CustomersService } from "./modules/customers/customers.service.js";
 import { ReportsService } from "./modules/reports/reports.service.js";
 
 /**
@@ -15,15 +16,16 @@ import { ReportsService } from "./modules/reports/reports.service.js";
  */
 export function createServices(db: Database) {
   const users = new UsersService(db);
+  const customers = new CustomersService(db);
   const ingredients = new IngredientsService(db);
   const products = new ProductsService(db);
   const tables = new TablesService(db);
   const receivables = new ReceivablesService(db);
   const payables = new PayablesService(db);
-  const orders = new OrdersService(db, { ingredients, products, tables, receivables });
-  const bills = new BillsService(db, { tables, orders, receivables });
+  const orders = new OrdersService(db, { ingredients, products, tables, receivables, customers });
+  const bills = new BillsService(db, { tables, orders, receivables, customers });
   const reports = new ReportsService(db);
-  return { users, ingredients, products, tables, orders, bills, payables, receivables, reports };
+  return { users, customers, ingredients, products, tables, orders, bills, payables, receivables, reports };
 }
 
 export type Services = ReturnType<typeof createServices>;

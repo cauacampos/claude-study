@@ -8,19 +8,20 @@ Organizadas por área, com uma prioridade sugerida (⭐ = mais importante para c
 - ✅ **Comanda por setor** (texto para impressora térmica) — feito. Falta: enviar direto para
   a impressora (ESC/POS), na fase da interface.
 - **Reservas** — data, hora, nº de pessoas e contato; a mesa fica `reservada` no horário.
-- **Juntar e transferir mesas** — mover a conta da mesa 3 para a 5, ou unir as contas das duas.
-- **Dividir a conta** — por pessoa ou por itens (hoje dá para dividir só pelas formas de pagamento).
-- **Pagamento parcial da conta da mesa** — um cliente paga sua parte e vai embora antes dos outros.
-- **Pedir a conta / pré-conta** — imprimir o extrato da conta da mesa antes do pagamento.
+- ✅ **Juntar, separar e transferir mesas; mover pedidos** — feito.
+- ✅ **Dividir a conta** (igual entre N pessoas ou por comanda) — feito.
+- ✅ **Pagamento parcial da conta da mesa** — feito.
+- ✅ **Pré-conta** em texto — feito.
 - **Nº de pessoas na mesa** — para calcular ticket médio por pessoa.
-- **Comanda individual** — cada cliente com sua comanda dentro da mesma mesa.
+- ✅ **Comanda individual** dentro da mesa — feito.
+- **Dividir um item entre pessoas** (ex.: uma pizza dividida por 3 comandas).
 - ✅ **Combos com escolhas** — feito.
 - **Adicionais e variações** — "borda recheada", "porção extra de queijo", tamanhos (P/M/G).
 - ✅ **Tempo de preparo** por etapa — feito (relatório de médias na etapa de relatórios).
 - **Alerta de atraso** — destacar na fila itens acima de um tempo-limite por produto.
 
 ## Delivery (registrado, sem logística)
-- **Cadastro de clientes** — reaproveitar endereço e telefone; histórico de pedidos.
+- ✅ **Cadastro de clientes** com histórico — feito.
 - **Taxa de entrega por bairro/distância** — tabela de taxas em vez de digitar.
 - **Campo "troco para"** no pagamento em dinheiro.
 - **Status "saiu para entrega"** separado de "entregue" e campo para anotar quem levou.

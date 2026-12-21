@@ -1,13 +1,15 @@
 import { z } from "zod";
 import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
-import { nowIso } from "../../shared/dates.js";
+import { formatLocalDateTime, nowIso } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
 import type { TablesService } from "../tables/tables.service.js";
 import type { Order, OrdersService } from "../orders/orders.service.js";
+import type { CustomersService } from "../customers/customers.service.js";
 import {
   assertPaymentsMatch,
   paymentsSchema,
+  type PaymentInput,
   type Receivable,
   type ReceivablesService,
 } from "../receivables/receivables.service.js";
@@ -18,31 +20,59 @@ import {
  * Quando os clientes sentam, a mesa ganha uma conta (aberta pelo primeiro
  * pedido ou manualmente em POST /tables/:id/open). Todos os pedidos feitos
  * na mesa entram nessa conta. Um pedido "entregue" está concluído, mas a mesa
- * continua ocupada: os clientes podem pedir mais (sobremesa, bebida...).
+ * continua ocupada: os clientes podem pedir mais.
  *
- * A mesa só é liberada quando a conta é PAGA (POST /bills/:id/close), com o
- * total de todos os pedidos + taxa de serviço - desconto.
+ * - Comandas individuais (tabs): a conta pode ser separada por pessoa; cada
+ *   pedido pode ir para uma comanda. Cada comanda pode ser paga sozinha.
+ * - Pagamento parcial: qualquer parte pode ser paga antes (POST /bills/:id/pay).
+ * - A mesa só é liberada quando a conta é FECHADA (POST /bills/:id/close),
+ *   com tudo pago e todos os pedidos entregues.
+ * - Juntar mesas: a conta pode ocupar várias mesas (bill_tables) ou absorver a
+ *   conta de outra mesa. Também dá para transferir a conta de mesa, separar
+ *   uma mesa juntada e mover pedidos para outra mesa.
  */
 
-export const BILL_STATUSES = ["aberta", "paga", "cancelada"] as const;
+export const BILL_STATUSES = ["aberta", "paga", "cancelada", "unida"] as const;
 export type BillStatus = (typeof BILL_STATUSES)[number];
 
+const RECEIPT_WIDTH = 42;
+
 export const openBillSchema = z.object({
+  customerId: z.number().int().positive().optional(),
   customerName: z.string().trim().optional(),
   notes: z.string().trim().optional(),
 });
 
 export const updateBillSchema = z.object({
+  customerId: z.number().int().positive().nullable().optional(),
   customerName: z.string().trim().nullable().optional(),
   serviceFeePercent: z.number().min(0).max(100).optional(), // cliente pode recusar os 10%
   discountCents: cents.optional(),
   notes: z.string().trim().nullable().optional(),
 });
 
+export const addTabSchema = z.object({
+  label: z.string().trim().min(1), // ex.: "João"
+  customerId: z.number().int().positive().optional(),
+});
+
+export const payBillSchema = z.object({
+  /** Paga só a comanda informada; sem ela, abate da conta como um todo. */
+  tabId: z.number().int().positive().optional(),
+  payments: paymentsSchema.min(1, "Informe ao menos uma forma de pagamento"),
+});
+
 export const closeBillSchema = z.object({
   discountCents: cents.optional(),
-  // Pode ficar vazio só quando a conta não tem nada a pagar (ex.: todos os pedidos cancelados).
+  // Pagamentos do que ainda falta. Vazio quando já está tudo pago (ou não há nada a pagar).
   payments: paymentsSchema.default([]),
+});
+
+export const joinTableSchema = z.object({ tableId: z.number().int().positive() });
+export const transferSchema = z.object({ toTableId: z.number().int().positive() });
+export const moveOrdersSchema = z.object({
+  orderIds: z.array(z.number().int().positive()).min(1),
+  toTableId: z.number().int().positive(),
 });
 
 export const billFiltersSchema = z.object({
@@ -57,20 +87,42 @@ export interface BillTotals {
   serviceFeeCents: number;
   discountCents: number;
   totalCents: number;
+  /** Já pago (pagamentos parciais e de comandas). */
+  paidCents: number;
+  remainingCents: number;
+}
+
+/** Parte da conta: uma comanda individual ou a parte "geral" (pedidos sem comanda). */
+export interface BillPart {
+  tabId: number | null;
+  label: string;
+  customerId: number | null;
+  orderIds: number[];
+  subtotalCents: number;
+  serviceFeeCents: number;
+  totalCents: number;
+  paidCents: number;
+  remainingCents: number;
 }
 
 export interface Bill {
   id: number;
   tableId: number;
   tableNumber: number;
+  /** Todas as mesas da conta: a principal e as juntadas. */
+  tables: { id: number; number: number; main: boolean }[];
   status: BillStatus;
+  mergedIntoBillId: number | null;
+  customerId: number | null;
   customerName: string | null;
   serviceFeePercent: number;
   notes: string | null;
   openedBy: number | null;
   orders: Order[];
-  /** Pedidos que ainda não foram entregues à mesa (impedem o pagamento). */
+  /** Pedidos com itens ainda não entregues (impedem o fechamento). */
   pendingOrderIds: number[];
+  /** Comandas individuais (e a parte geral, se houver pedidos sem comanda). */
+  parts: BillPart[];
   totals: BillTotals;
   openedAt: string;
   closedAt: string | null;
@@ -81,7 +133,12 @@ type Row = Record<string, any>;
 export class BillsService {
   constructor(
     private readonly db: Database,
-    private readonly deps: { tables: TablesService; orders: OrdersService; receivables: ReceivablesService },
+    private readonly deps: {
+      tables: TablesService;
+      orders: OrdersService;
+      receivables: ReceivablesService;
+      customers: CustomersService;
+    },
   ) {}
 
   list(input: z.input<typeof billFiltersSchema> = {}): Bill[] {
@@ -93,8 +150,8 @@ export class BillsService {
       params.push(f.status);
     }
     if (f.tableId) {
-      where.push("b.table_id = ?");
-      params.push(f.tableId);
+      where.push("(b.table_id = ? OR EXISTS (SELECT 1 FROM bill_tables bt WHERE bt.bill_id = b.id AND bt.table_id = ?))");
+      params.push(f.tableId, f.tableId);
     }
     if (f.date) {
       where.push("substr(b.opened_at, 1, 10) = ?");
@@ -122,30 +179,103 @@ export class BillsService {
   /** Abre a conta antes do primeiro pedido (clientes sentaram). */
   open(tableId: number, input: z.input<typeof openBillSchema> = {}, userId: number | null = null): Bill {
     const data = openBillSchema.parse(input);
-    return transaction(this.db, () => this.get(this.deps.tables.openBill(tableId, data, userId)));
+    return transaction(this.db, () => {
+      const customer = data.customerId ? this.deps.customers.get(data.customerId) : null;
+      const id = this.deps.tables.openBill(
+        tableId,
+        { ...data, customerName: data.customerName ?? customer?.name },
+        userId,
+      );
+      return this.get(id);
+    });
   }
 
   update(id: number, input: z.input<typeof updateBillSchema>): Bill {
     const d = updateBillSchema.parse(input);
-    const bill = this.assertOpen(id);
+    return transaction(this.db, () => {
+      const bill = this.assertOpen(id);
+      const customer = d.customerId ? this.deps.customers.get(d.customerId) : null;
+      this.db
+        .prepare(
+          `UPDATE table_bills SET customer_id = ?, customer_name = ?, service_fee_percent = ?, discount_cents = ?, notes = ?
+           WHERE id = ?`,
+        )
+        .run(
+          d.customerId === undefined ? bill.customerId : d.customerId,
+          d.customerName !== undefined ? d.customerName : (customer?.name ?? bill.customerName),
+          d.serviceFeePercent ?? bill.serviceFeePercent,
+          d.discountCents ?? bill.totals.discountCents,
+          d.notes === undefined ? bill.notes : d.notes,
+          id,
+        );
+      return this.assertNotOverpaid(id);
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Comandas individuais e pagamentos
+  // -------------------------------------------------------------------------
+
+  /** Cria uma comanda individual na conta (ex.: uma por pessoa da mesa). */
+  addTab(id: number, input: z.input<typeof addTabSchema>): Bill {
+    const d = addTabSchema.parse(input);
+    this.assertOpen(id);
+    if (d.customerId) this.deps.customers.get(d.customerId);
     this.db
-      .prepare(
-        "UPDATE table_bills SET customer_name = ?, service_fee_percent = ?, discount_cents = ?, notes = ? WHERE id = ?",
-      )
-      .run(
-        d.customerName === undefined ? bill.customerName : d.customerName,
-        d.serviceFeePercent ?? bill.serviceFeePercent,
-        d.discountCents ?? bill.totals.discountCents,
-        d.notes === undefined ? bill.notes : d.notes,
-        id,
-      );
+      .prepare("INSERT INTO bill_tabs (bill_id, label, customer_id, created_at) VALUES (?, ?, ?, ?)")
+      .run(id, d.label, d.customerId ?? null, nowIso());
     return this.get(id);
   }
 
   /**
-   * Paga a conta e libera a mesa.
+   * Pagamento parcial: abate da conta (ou de uma comanda) sem fechá-la.
+   * Ex.: uma pessoa paga a sua comanda e vai embora; a mesa continua aberta.
+   */
+  pay(id: number, input: z.input<typeof payBillSchema>): { bill: Bill; receivables: Receivable[] } {
+    const d = payBillSchema.parse(input);
+    return transaction(this.db, () => {
+      const bill = this.assertOpen(id);
+      const amount = d.payments.reduce((s, p) => s + p.amountCents, 0);
+      let limit = bill.totals.remainingCents;
+      let customerId = bill.customerId;
+      let customerName = bill.customerName;
+      if (d.tabId) {
+        const part = bill.parts.find((p) => p.tabId === d.tabId);
+        if (!part) throw new AppError(`A comanda ${d.tabId} não é desta conta`);
+        limit = Math.min(limit, part.remainingCents);
+        if (part.customerId) {
+          customerId = part.customerId;
+          customerName = this.deps.customers.get(part.customerId).name;
+        } else {
+          customerName = customerName ?? part.label;
+        }
+      }
+      if (amount > limit) {
+        throw new AppError(`Pagamento de ${amount} centavos é maior que o que falta (${limit})`);
+      }
+      assertPaymentsMatch(d.payments, amount, customerName); // valida fiado/"outros"
+      const receivables = this.registerPayments(bill, d.payments, d.tabId ?? null, customerId, customerName);
+      return { bill: this.get(id), receivables };
+    });
+  }
+
+  /** Divide o que falta pagar igualmente entre N pessoas (centavos que sobram vão para as primeiras). */
+  split(id: number, people: number): { remainingCents: number; people: number; sharesCents: number[] } {
+    if (!Number.isInteger(people) || people < 1 || people > 50) throw new AppError("Informe de 1 a 50 pessoas");
+    const remaining = this.get(id).totals.remainingCents;
+    const base = Math.floor(remaining / people);
+    const extra = remaining - base * people;
+    return {
+      remainingCents: remaining,
+      people,
+      sharesCents: Array.from({ length: people }, (_, i) => base + (i < extra ? 1 : 0)),
+    };
+  }
+
+  /**
+   * Fecha a conta e libera a(s) mesa(s).
    * - Todos os pedidos precisam estar entregues (ou cancelados).
-   * - Os pagamentos precisam somar exatamente o total (pode dividir entre formas).
+   * - `payments` paga o que falta (precisa ser exatamente o que falta).
    * - Os pedidos viram "fechado" e é gerada uma conta a receber por pagamento.
    * - Se não há nada a pagar (todos os pedidos cancelados), a conta é cancelada
    *   e a mesa liberada sem pagamento.
@@ -156,47 +286,243 @@ export class BillsService {
       let bill = this.assertOpen(id);
       if (bill.pendingOrderIds.length) {
         throw new ConflictError(
-          `A mesa ${bill.tableNumber} ainda tem pedidos não entregues: ` +
+          `A conta ainda tem pedidos não entregues: ` +
             bill.pendingOrderIds.map((o) => `#${o}`).join(", ") +
             ". Entregue ou cancele antes de fechar a conta",
         );
       }
       if (d.discountCents !== undefined) {
         this.db.prepare("UPDATE table_bills SET discount_cents = ? WHERE id = ?").run(d.discountCents, id);
-        bill = this.get(id);
+        bill = this.assertNotOverpaid(id);
       }
       if (bill.totals.totalCents < 0) throw new AppError("Desconto maior que o valor da conta");
 
-      const now = nowIso();
-      const nothingToPay = bill.totals.subtotalCents === 0;
-      if (nothingToPay && d.payments.length) {
-        throw new AppError("A conta não tem nada a pagar; feche sem pagamentos");
+      const nothingToPay = bill.totals.subtotalCents === 0 && bill.totals.paidCents === 0;
+      let receivables: Receivable[] = [];
+      if (nothingToPay) {
+        if (d.payments.length) throw new AppError("A conta não tem nada a pagar; feche sem pagamentos");
+      } else if (bill.totals.remainingCents > 0) {
+        if (!d.payments.length) {
+          throw new AppError(`Ainda faltam ${bill.totals.remainingCents} centavos para fechar a conta`);
+        }
+        assertPaymentsMatch(d.payments, bill.totals.remainingCents, bill.customerName);
+        receivables = this.registerPayments(bill, d.payments, null, bill.customerId, bill.customerName);
+      } else if (d.payments.length) {
+        throw new AppError("A conta já está paga; feche sem pagamentos");
       }
-      if (!nothingToPay) assertPaymentsMatch(d.payments, bill.totals.totalCents, bill.customerName);
 
+      const now = nowIso();
       for (const o of bill.orders) {
         if (o.status === "entregue") this.deps.orders.markClosed(o.id, now);
         // Pedido aberto sem nenhum item (lançado por engano): é cancelado junto.
         else if (o.status === "aberto" && o.items.length === 0) this.deps.orders.markCanceled(o.id, "Pedido vazio", now);
       }
-
       this.db
         .prepare("UPDATE table_bills SET status = ?, closed_at = ? WHERE id = ?")
         .run(nothingToPay ? "cancelada" : "paga", now, id);
-      this.deps.tables.writeStatus(bill.tableId, "livre");
-
-      const receivables = d.payments.map((p) =>
-        this.deps.receivables.createFromSale({
-          description: `Mesa ${bill.tableNumber} - conta #${id}`,
-          billId: id,
-          paymentMethod: p.method,
-          amountCents: p.amountCents,
-          customerName: bill.customerName,
-          dueDate: p.dueDate,
-        }),
-      );
+      for (const t of bill.tables) this.deps.tables.writeStatus(t.id, "livre");
       return { bill: this.get(id), receivables };
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Juntar, separar e transferir mesas
+  // -------------------------------------------------------------------------
+
+  /**
+   * Junta uma mesa à conta. Se a mesa estiver livre, ela passa a fazer parte da
+   * conta. Se tiver uma conta aberta, aquela conta é unida a esta: pedidos,
+   * comandas, pagamentos já feitos e mesas passam para cá.
+   */
+  joinTable(id: number, input: z.input<typeof joinTableSchema>): Bill {
+    const { tableId } = joinTableSchema.parse(input);
+    return transaction(this.db, () => {
+      const bill = this.assertOpen(id);
+      const table = this.deps.tables.get(tableId);
+      if (bill.tables.some((t) => t.id === tableId)) throw new AppError(`A mesa ${table.number} já faz parte desta conta`);
+      if (table.status === "inativa") throw new AppError(`Mesa ${table.number} está inativa`);
+      if (table.openBillId) {
+        this.mergeBill(id, table.openBillId);
+      } else {
+        this.db.prepare("INSERT INTO bill_tables (bill_id, table_id) VALUES (?, ?)").run(id, tableId);
+        this.deps.tables.writeStatus(tableId, "ocupada");
+      }
+      return this.get(id);
+    });
+  }
+
+  /** Separa uma mesa que tinha sido juntada (os pedidos feitos nela continuam nesta conta). */
+  detachTable(id: number, tableId: number): Bill {
+    return transaction(this.db, () => {
+      const bill = this.assertOpen(id);
+      if (bill.tableId === tableId) {
+        throw new AppError("Esta é a mesa principal da conta; transfira a conta para outra mesa em vez de separar");
+      }
+      const removed = this.db.prepare("DELETE FROM bill_tables WHERE bill_id = ? AND table_id = ?").run(id, tableId);
+      if (!removed.changes) throw new AppError(`A mesa ${tableId} não está juntada a esta conta`);
+      this.deps.tables.writeStatus(tableId, "livre");
+      return this.get(id);
+    });
+  }
+
+  /** Transfere a conta para outra mesa livre (ex.: clientes trocaram de mesa). */
+  transfer(id: number, input: z.input<typeof transferSchema>): Bill {
+    const { toTableId } = transferSchema.parse(input);
+    return transaction(this.db, () => {
+      const bill = this.assertOpen(id);
+      const target = this.deps.tables.get(toTableId);
+      if (target.status === "inativa") throw new AppError(`Mesa ${target.number} está inativa`);
+      if (target.openBillId) {
+        throw new ConflictError(`A mesa ${target.number} tem a conta #${target.openBillId} aberta; use juntar mesas`);
+      }
+      const oldTableId = bill.tableId;
+      this.db.prepare("UPDATE table_bills SET table_id = ? WHERE id = ?").run(toTableId, id);
+      // Pedidos lançados na mesa antiga passam a ser da nova (comandas e tickets mostram a mesa atual).
+      this.db.prepare("UPDATE orders SET table_id = ? WHERE bill_id = ? AND table_id = ?").run(toTableId, id, oldTableId);
+      this.deps.tables.writeStatus(oldTableId, "livre");
+      this.deps.tables.writeStatus(toTableId, "ocupada");
+      return this.get(id);
+    });
+  }
+
+  /**
+   * Divide a mesa: move pedidos desta conta para a conta de outra mesa (abre uma
+   * se ela estiver livre). Ex.: parte do grupo vai para outra mesa e paga separado.
+   */
+  moveOrders(id: number, input: z.input<typeof moveOrdersSchema>, userId: number | null = null): {
+    from: Bill;
+    to: Bill;
+  } {
+    const d = moveOrdersSchema.parse(input);
+    return transaction(this.db, () => {
+      const bill = this.assertOpen(id);
+      if (bill.tables.some((t) => t.id === d.toTableId)) {
+        throw new AppError("A mesa de destino já faz parte desta conta");
+      }
+      for (const orderId of d.orderIds) {
+        const order = bill.orders.find((o) => o.id === orderId);
+        if (!order) throw new AppError(`O pedido #${orderId} não é desta conta`);
+        if (order.status === "cancelado" || order.status === "fechado") {
+          throw new ConflictError(`O pedido #${orderId} está "${order.status}"`);
+        }
+      }
+      const targetBillId = this.deps.tables.ensureOpenBill(d.toTableId, userId);
+      const move = this.db.prepare("UPDATE orders SET bill_id = ?, table_id = ?, tab_id = NULL, updated_at = ? WHERE id = ?");
+      for (const orderId of d.orderIds) move.run(targetBillId, d.toTableId, nowIso(), orderId);
+      this.assertNotOverpaid(id);
+      return { from: this.get(id), to: this.get(targetBillId) };
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Pré-conta (extrato para o cliente conferir antes de pagar)
+  // -------------------------------------------------------------------------
+  receipt(id: number, tabId?: number): string {
+    const bill = this.get(id);
+    const part = tabId ? bill.parts.find((p) => p.tabId === tabId) : null;
+    if (tabId && !part) throw new AppError(`A comanda ${tabId} não é desta conta`);
+    const orders = part ? bill.orders.filter((o) => part.orderIds.includes(o.id)) : bill.orders;
+
+    // Agrupa itens iguais (mesmo produto e preço) somando as quantidades.
+    const lines = new Map<string, { name: string; qty: number; total: number }>();
+    for (const o of orders) {
+      for (const i of o.items) {
+        if (i.status === "cancelado") continue;
+        const key = `${i.productId}:${i.unitPriceCents}`;
+        const line = lines.get(key) ?? { name: i.productName, qty: 0, total: 0 };
+        line.qty += i.quantity;
+        line.total += i.totalCents;
+        lines.set(key, line);
+      }
+    }
+    const t = part
+      ? {
+          subtotalCents: part.subtotalCents,
+          serviceFeeCents: part.serviceFeeCents,
+          discountCents: 0,
+          totalCents: part.totalCents,
+          paidCents: part.paidCents,
+          remainingCents: part.remainingCents,
+        }
+      : bill.totals;
+    const out = [
+      "=".repeat(RECEIPT_WIDTH),
+      centerLine("MASSA DE FORNO"),
+      centerLine("*** CONFERENCIA DE CONTA ***"),
+      centerLine("(nao e documento fiscal)"),
+      "=".repeat(RECEIPT_WIDTH),
+      row(`Mesa ${bill.tables.map((x) => x.number).join("+")}`, `Conta #${bill.id}`),
+      ...(part ? [`Comanda: ${part.label}`] : []),
+      ...(bill.customerName && !part ? [`Cliente: ${bill.customerName}`] : []),
+      formatLocalDateTime(nowIso()),
+      "-".repeat(RECEIPT_WIDTH),
+      ...[...lines.values()].map((l) => row(`${l.qty}x ${l.name}`.slice(0, RECEIPT_WIDTH - 13), money(l.total))),
+      "-".repeat(RECEIPT_WIDTH),
+      row("Subtotal", money(t.subtotalCents)),
+      row(`Servico (${bill.serviceFeePercent}%)`, money(t.serviceFeeCents)),
+      ...(t.discountCents ? [row("Desconto", `- ${money(t.discountCents)}`)] : []),
+      row("TOTAL", money(t.totalCents)),
+      ...(t.paidCents ? [row("Ja pago", `- ${money(t.paidCents)}`), row("FALTA PAGAR", money(t.remainingCents))] : []),
+      "=".repeat(RECEIPT_WIDTH),
+    ];
+    return out.join("\n") + "\n";
+  }
+
+  // -------------------------------------------------------------------------
+  // Auxiliares
+  // -------------------------------------------------------------------------
+  private registerPayments(
+    bill: Bill,
+    payments: PaymentInput[],
+    tabId: number | null,
+    customerId: number | null,
+    customerName: string | null,
+  ): Receivable[] {
+    const tables = bill.tables.map((t) => t.number).join("+");
+    return payments.map((p) =>
+      this.deps.receivables.createFromSale({
+        description: `Mesa ${tables} - conta #${bill.id}${tabId ? ` - comanda ${tabId}` : ""}`,
+        billId: bill.id,
+        tabId,
+        customerId,
+        paymentMethod: p.method,
+        amountCents: p.amountCents,
+        customerName,
+        dueDate: p.dueDate,
+      }),
+    );
+  }
+
+  /** Une a conta `fromId` à conta `intoId`. */
+  private mergeBill(intoId: number, fromId: number): void {
+    const from = this.assertOpen(fromId);
+    this.db.prepare("UPDATE orders SET bill_id = ? WHERE bill_id = ?").run(intoId, fromId);
+    this.db.prepare("UPDATE bill_tabs SET bill_id = ? WHERE bill_id = ?").run(intoId, fromId);
+    this.db.prepare("UPDATE receivables SET bill_id = ? WHERE bill_id = ?").run(intoId, fromId);
+    for (const t of from.tables) {
+      this.db.prepare("INSERT OR IGNORE INTO bill_tables (bill_id, table_id) VALUES (?, ?)").run(intoId, t.id);
+    }
+    this.db.prepare("DELETE FROM bill_tables WHERE bill_id = ?").run(fromId);
+    // Desconto já dado na conta de origem continua valendo.
+    if (from.totals.discountCents) {
+      this.db
+        .prepare("UPDATE table_bills SET discount_cents = discount_cents + ? WHERE id = ?")
+        .run(from.totals.discountCents, intoId);
+    }
+    this.db
+      .prepare("UPDATE table_bills SET status = 'unida', merged_into_bill_id = ?, closed_at = ? WHERE id = ?")
+      .run(intoId, nowIso(), fromId);
+  }
+
+  /** Depois de mudar desconto/pedidos: o total não pode ficar menor que o já pago. */
+  private assertNotOverpaid(id: number): Bill {
+    const bill = this.get(id);
+    if (bill.totals.totalCents < bill.totals.paidCents) {
+      throw new ConflictError(
+        `O total da conta (${bill.totals.totalCents}) ficaria menor que o já pago (${bill.totals.paidCents})`,
+      );
+    }
+    return bill;
   }
 
   private assertOpen(id: number): Bill {
@@ -208,13 +534,56 @@ export class BillsService {
   private toBill(r: Row): Bill {
     const orders = this.deps.orders.list({ billId: r.id }).reverse(); // mais antigo primeiro
     const valid = orders.filter((o) => o.status !== "cancelado");
+    const fee = (subtotal: number) => Math.round((subtotal * r.service_fee_percent) / 100);
     const subtotalCents = valid.reduce((sum, o) => sum + o.totals.subtotalCents, 0);
-    const serviceFeeCents = Math.round((subtotalCents * r.service_fee_percent) / 100);
+    const serviceFeeCents = fee(subtotalCents);
+    const totalCents = subtotalCents + serviceFeeCents - r.discount_cents;
+
+    const payments = this.db
+      .prepare(
+        "SELECT tab_id, SUM(amount_cents) AS v FROM receivables WHERE bill_id = ? AND status != 'cancelada' GROUP BY tab_id",
+      )
+      .all(r.id) as Row[];
+    const paidCents = payments.reduce((s, p) => s + p.v, 0);
+
+    // Partes: cada comanda + a parte geral (pedidos sem comanda), se existir.
+    const tabs = this.db.prepare("SELECT * FROM bill_tabs WHERE bill_id = ? ORDER BY id").all(r.id) as Row[];
+    const part = (tabId: number | null, label: string, customerId: number | null): BillPart => {
+      const own = valid.filter((o) => o.tabId === tabId);
+      const sub = own.reduce((s, o) => s + o.totals.subtotalCents, 0);
+      const total = sub + fee(sub);
+      const paid = payments.find((p) => p.tab_id === tabId)?.v ?? 0;
+      return {
+        tabId,
+        label,
+        customerId,
+        orderIds: own.map((o) => o.id),
+        subtotalCents: sub,
+        serviceFeeCents: fee(sub),
+        totalCents: total,
+        paidCents: paid,
+        remainingCents: Math.max(0, total - paid),
+      };
+    };
+    const parts = tabs.map((t) => part(t.id, t.label, t.customer_id));
+    if (tabs.length && valid.some((o) => o.tabId === null)) parts.push(part(null, "Geral (sem comanda)", null));
+
+    const extraTables = this.db
+      .prepare(
+        "SELECT t.id, t.number FROM bill_tables bt JOIN tables t ON t.id = bt.table_id WHERE bt.bill_id = ? ORDER BY t.number",
+      )
+      .all(r.id) as Row[];
     return {
       id: r.id,
       tableId: r.table_id,
       tableNumber: r.table_number,
+      tables: [
+        { id: r.table_id, number: r.table_number, main: true },
+        ...extraTables.map((t) => ({ id: t.id, number: t.number, main: false })),
+      ],
       status: r.status,
+      mergedIntoBillId: r.merged_into_bill_id,
+      customerId: r.customer_id,
       customerName: r.customer_name,
       serviceFeePercent: r.service_fee_percent,
       notes: r.notes,
@@ -224,11 +593,14 @@ export class BillsService {
       pendingOrderIds: valid
         .filter((o) => o.items.length > 0 && o.status !== "entregue" && o.status !== "fechado")
         .map((o) => o.id),
+      parts,
       totals: {
         subtotalCents,
         serviceFeeCents,
         discountCents: r.discount_cents,
-        totalCents: subtotalCents + serviceFeeCents - r.discount_cents,
+        totalCents,
+        paidCents,
+        remainingCents: Math.max(0, totalCents - paidCents),
       },
       openedAt: r.opened_at,
       closedAt: r.closed_at,
@@ -237,3 +609,16 @@ export class BillsService {
 }
 
 const SELECT = "SELECT b.*, t.number AS table_number FROM table_bills b JOIN tables t ON t.id = b.table_id";
+
+function money(c: number): string {
+  return `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
+}
+
+function row(left: string, right: string): string {
+  const space = RECEIPT_WIDTH - left.length - right.length;
+  return space >= 1 ? left + " ".repeat(space) + right : `${left}\n${" ".repeat(RECEIPT_WIDTH - right.length)}${right}`;
+}
+
+function centerLine(text: string): string {
+  return " ".repeat(Math.max(0, Math.floor((RECEIPT_WIDTH - text.length) / 2))) + text;
+}

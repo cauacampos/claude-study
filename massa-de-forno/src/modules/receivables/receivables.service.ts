@@ -65,6 +65,8 @@ export interface Receivable {
   description: string;
   orderId: number | null;
   billId: number | null;
+  tabId: number | null;
+  customerId: number | null;
   paymentMethod: PaymentMethod;
   amountCents: number;
   dueDate: string;
@@ -135,6 +137,8 @@ export class ReceivablesService {
     description: string;
     orderId?: number;
     billId?: number;
+    tabId?: number | null;
+    customerId?: number | null;
     paymentMethod: PaymentMethod;
     amountCents: number;
     customerName: string | null;
@@ -146,13 +150,16 @@ export class ReceivablesService {
     const now = nowIso();
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO receivables (description, order_id, bill_id, payment_method, amount_cents, due_date, status, received_at, customer_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO receivables (description, order_id, bill_id, tab_id, customer_id, payment_method, amount_cents, due_date,
+                                  status, received_at, customer_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         params.description,
         params.orderId ?? null,
         params.billId ?? null,
+        params.tabId ?? null,
+        params.customerId ?? null,
         params.paymentMethod,
         params.amountCents,
         dueDate,
@@ -187,6 +194,8 @@ function toReceivable(r: Row): Receivable {
     description: r.description,
     orderId: r.order_id,
     billId: r.bill_id,
+    tabId: r.tab_id,
+    customerId: r.customer_id,
     paymentMethod: r.payment_method,
     amountCents: r.amount_cents,
     dueDate: r.due_date,

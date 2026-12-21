@@ -1,15 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setup } from "./helpers.js";
+import { deliver, setup } from "./helpers.js";
 import { addDays, today } from "../src/shared/dates.js";
 
-/** Leva o pedido até "entregue": envia à cozinha (na fila) -> em preparo -> pronto -> entregue. */
-function deliver(s: ReturnType<typeof setup>["s"], orderId: number) {
-  s.orders.send(orderId);
-  s.orders.advance(orderId);
-  s.orders.advance(orderId);
-  return s.orders.advance(orderId);
-}
 
 test("mesa continua ocupada com o pedido entregue e só é liberada ao pagar a conta", () => {
   const { s, mesa1, lasanha, refrigerante } = setup();
@@ -42,7 +35,14 @@ test("mesa continua ocupada com o pedido entregue e só é liberada ao pagar a c
   // Conta: 2 x 5000 + 700 = 10700; +10% serviço = 1070 -> 11770
   const bill = s.bills.getOpenByTable(mesa1.id);
   assert.equal(bill.orders.length, 2);
-  assert.deepEqual(bill.totals, { subtotalCents: 10700, serviceFeeCents: 1070, discountCents: 0, totalCents: 11770 });
+  assert.deepEqual(bill.totals, {
+    subtotalCents: 10700,
+    serviceFeeCents: 1070,
+    discountCents: 0,
+    totalCents: 11770,
+    paidCents: 0,
+    remainingCents: 11770,
+  });
 
   assert.throws(() => s.bills.close(billId, { payments: [{ method: "pix", amountCents: 100 }] }), /Pagamentos somam/);
 

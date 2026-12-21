@@ -93,7 +93,8 @@ src/
     ingredients/       # insumos e movimentações de estoque
     products/          # cardápio e ficha técnica
     tables/            # mesas
-    bills/             # conta da mesa (junta os pedidos da mesa até o pagamento)
+    bills/             # conta da mesa: comandas, pagamentos parciais, juntar/dividir mesas
+    customers/         # cadastro de clientes
     orders/            # pedidos (o "coração" do sistema)
     payables/          # contas a pagar
     receivables/       # contas a receber
@@ -150,15 +151,52 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   vezes quiser: o prato principal, depois bebida, depois sobremesa.
 - Um pedido **entregue** está concluído, mas **a mesa continua ocupada**: o cliente ainda
   está sentado.
-- Pedido de mesa **não é pago sozinho**. Quem é paga é a conta (`POST /bills/:id/close`):
-  - total = soma de todos os pedidos (cancelados não contam) + taxa de serviço (padrão 10%,
-    pode ser mudada ou retirada na conta) − desconto;
-  - só pode ser paga quando todos os pedidos estiverem entregues ou cancelados;
-  - ao pagar, os pedidos viram `fechado`, são geradas as contas a receber e **só então a mesa
-    fica livre**.
+- Pedido de mesa **não é pago sozinho**. Quem é paga é a conta:
+  - total = soma de todos os pedidos (itens cancelados não contam) + taxa de serviço (padrão
+    10%, pode ser mudada ou retirada na conta) − desconto;
+  - dá para **pagar parte antes** (`POST /bills/:id/pay`), da conta ou de uma comanda;
+  - `POST /bills/:id/close` paga o que falta (exatamente o que falta) e fecha. Só fecha quando
+    todos os pedidos estão entregues ou cancelados;
+  - ao fechar, os pedidos viram `fechado`, são geradas as contas a receber e **só então a mesa
+    (ou as mesas juntadas) fica livre**.
 - Se todos os pedidos foram cancelados, a conta é fechada sem pagamento (fica `cancelada`) e
   a mesa é liberada.
 - Mesa com conta aberta não pode ser marcada manualmente como livre/reservada/inativa.
+- A conta pode ter um **cliente cadastrado** (`customerId`), usado no fiado e no histórico.
+
+### Comandas individuais e divisão da conta
+- **Comanda individual**: `POST /bills/:id/tabs {"label":"João"}` cria uma comanda dentro da
+  conta da mesa. Ao lançar o pedido, informe `tabId` para que ele vá para aquela comanda
+  (dá para trocar depois com `PATCH /orders/:id {"tabId": ...}`).
+- A conta mostra as **partes** (`parts`): cada comanda e a parte "Geral" (pedidos sem comanda),
+  com subtotal, 10%, total, quanto já foi pago e quanto falta.
+- **Pagar uma comanda**: `POST /bills/:id/pay {"tabId":1,"payments":[...]}`. A pessoa paga a
+  sua parte e vai embora; a mesa continua ocupada até a conta ser fechada.
+- **Dividir igualmente**: `GET /bills/:id/split?people=3` mostra quanto cada um paga do que
+  falta (os centavos que sobram vão para os primeiros: 3667 + 3667 + 3666).
+- **Pré-conta**: `GET /bills/:id/receipt` (ou `?tabId=1`) devolve o extrato em texto para o
+  cliente conferir, com o que já foi pago e o que falta.
+- Desconto ou cancelamento que deixe o total menor que o já pago é recusado.
+
+### Juntar, separar e transferir mesas
+- **Juntar**: `POST /bills/:id/tables {"tableId":3}`. Se a mesa 3 estiver livre, ela passa a
+  fazer parte da conta. Se ela tiver conta aberta, aquela conta é **unida** a esta: pedidos,
+  comandas, pagamentos já feitos e mesas vêm junto, e a conta antiga fica com status `unida`.
+  Pedido lançado em qualquer mesa juntada cai na mesma conta.
+- **Separar**: `DELETE /bills/:id/tables/3` libera uma mesa juntada (os pedidos continuam na
+  conta). A mesa principal não se separa: transfira a conta.
+- **Transferir**: `POST /bills/:id/transfer {"toTableId":5}` muda a conta para outra mesa livre.
+- **Dividir a mesa**: `POST /bills/:id/move-orders {"orderIds":[4,5],"toTableId":6}` move pedidos
+  para a conta de outra mesa (abre uma se ela estiver livre), para pagarem separado.
+
+### Clientes
+- Cadastro com nome, telefone (guardado só com dígitos e único), e-mail, endereço de entrega,
+  complemento, aniversário e observações (ex.: alergias).
+- Busca por nome ou telefone: `GET /customers?q=ana` ou `?q=99999`.
+- `GET /customers/:id` traz o **histórico**: compras, total gasto, ticket médio, última compra
+  e fiado em aberto.
+- Pedido com `customerId`: nome, telefone e (no delivery) endereço vêm do cadastro quando não
+  são informados.
 
 ### Pedidos
 - Tipos: `mesa` (pago pela conta da mesa), `balcao` e `delivery` (pagos pedido a pedido).
@@ -242,7 +280,17 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 | GET | `/tables/:id/bill` | conta aberta da mesa, com pedidos e total |
 | GET | `/bills` | listar contas (`?status=aberta&tableId=1&date=`) |
 | GET/PATCH | `/bills/:id` | ver / editar (cliente, taxa de serviço, desconto) |
-| POST | `/bills/:id/close` | **pagar a conta e liberar a mesa** |
+| POST | `/bills/:id/tabs` | criar comanda individual |
+| POST | `/bills/:id/pay` | pagamento parcial (da conta ou de uma comanda) |
+| GET | `/bills/:id/split?people=N` | divisão igual do que falta |
+| GET | `/bills/:id/receipt` | pré-conta em texto (`?tabId=` para uma comanda) |
+| POST | `/bills/:id/close` | **pagar o que falta, fechar e liberar a(s) mesa(s)** |
+| POST | `/bills/:id/tables` | juntar mesa (livre ou com conta) |
+| DELETE | `/bills/:id/tables/:tableId` | separar mesa juntada |
+| POST | `/bills/:id/transfer` | transferir a conta para outra mesa |
+| POST | `/bills/:id/move-orders` | mover pedidos para outra mesa (dividir) |
+| GET/POST | `/customers` | buscar (`?q=`) / cadastrar cliente |
+| GET/PATCH | `/customers/:id` | ver com histórico / editar |
 | GET/POST | `/orders` | listar (`?status=ativos&type=delivery&date=2026-12-21`) / abrir pedido |
 | GET/PATCH | `/orders/:id` | ver / editar dados (cliente; desconto e taxa só em balcão/delivery) |
 | POST | `/orders/:id/items` | adicionar item (combo: com `choices`) |

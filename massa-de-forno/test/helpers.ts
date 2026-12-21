@@ -27,3 +27,13 @@ export function setup() {
   const mesa2 = s.tables.create({ number: 2, seats: 2 });
   return { db, s, massa, queijo, refri, lasanha, refrigerante, mesa1, mesa2 };
 }
+
+type Services = ReturnType<typeof createServices>;
+
+/** Leva o pedido até "entregue": envia à cozinha (na fila) -> em preparo -> pronto -> entregue. */
+export function deliver(s: Services, orderId: number) {
+  s.orders.send(orderId);
+  s.orders.advance(orderId);
+  s.orders.advance(orderId);
+  return s.orders.advance(orderId);
+}

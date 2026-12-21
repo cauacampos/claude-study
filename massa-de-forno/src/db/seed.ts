@@ -104,6 +104,9 @@ transaction(db, () => {
     ],
   });
 
+  s.customers.create({ name: "Ana Souza", phone: "11999990000", address: "Rua das Flores, 10", addressNotes: "apto 12" });
+  s.customers.create({ name: "Carlos Lima", phone: "11988887777", address: "Av. Brasil, 500" });
+
   for (let n = 1; n <= 8; n++) s.tables.create({ number: n, seats: n <= 4 ? 4 : 2 });
 
   const t = today();

@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -38,6 +38,23 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
   user_id     INTEGER NOT NULL REFERENCES users(id),
   created_at  TEXT    NOT NULL,
   expires_at  TEXT    NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- CLIENTES
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS customers (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  name           TEXT    NOT NULL,
+  phone          TEXT    UNIQUE,   -- só dígitos (ex.: 11999990000)
+  email          TEXT,
+  address        TEXT,             -- endereço de entrega padrão
+  address_notes  TEXT,             -- complemento / ponto de referência
+  birth_date     TEXT,             -- YYYY-MM-DD
+  notes          TEXT,             -- ex.: "alérgico a camarão"
+  active         INTEGER NOT NULL DEFAULT 1,
+  created_at     TEXT    NOT NULL,
+  updated_at     TEXT    NOT NULL
 );
 
 -- ---------------------------------------------------------------------------
@@ -126,7 +143,9 @@ CREATE TABLE IF NOT EXISTS table_bills (
   id                   INTEGER PRIMARY KEY AUTOINCREMENT,
   table_id             INTEGER NOT NULL REFERENCES tables(id),
   status               TEXT    NOT NULL DEFAULT 'aberta'
-                       CHECK (status IN ('aberta','paga','cancelada')),
+                       CHECK (status IN ('aberta','paga','cancelada','unida')),
+  merged_into_bill_id  INTEGER REFERENCES table_bills(id), -- status "unida": conta juntada a outra
+  customer_id          INTEGER REFERENCES customers(id),
   customer_name        TEXT,
   service_fee_percent  REAL    NOT NULL DEFAULT 10, -- taxa de serviço (10% do garçom)
   discount_cents       INTEGER NOT NULL DEFAULT 0,
@@ -134,6 +153,22 @@ CREATE TABLE IF NOT EXISTS table_bills (
   opened_by            INTEGER REFERENCES users(id), -- garçom/usuário que abriu a conta
   opened_at            TEXT    NOT NULL,
   closed_at            TEXT
+);
+
+-- Mesas juntadas a uma conta (além da mesa principal, table_bills.table_id).
+CREATE TABLE IF NOT EXISTS bill_tables (
+  bill_id   INTEGER NOT NULL REFERENCES table_bills(id),
+  table_id  INTEGER NOT NULL REFERENCES tables(id),
+  PRIMARY KEY (bill_id, table_id)
+);
+
+-- Comandas individuais dentro da conta da mesa (ex.: uma por pessoa).
+CREATE TABLE IF NOT EXISTS bill_tabs (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  bill_id      INTEGER NOT NULL REFERENCES table_bills(id),
+  label        TEXT    NOT NULL, -- ex.: "João", "Comanda 12"
+  customer_id  INTEGER REFERENCES customers(id),
+  created_at   TEXT    NOT NULL
 );
 
 -- ---------------------------------------------------------------------------
@@ -146,6 +181,8 @@ CREATE TABLE IF NOT EXISTS orders (
                        CHECK (status IN ('aberto','em_preparo','pronto','entregue','fechado','cancelado')),
   table_id             INTEGER REFERENCES tables(id),
   bill_id              INTEGER REFERENCES table_bills(id), -- conta da mesa (só pedidos de mesa)
+  tab_id               INTEGER REFERENCES bill_tabs(id),   -- comanda individual (opcional)
+  customer_id          INTEGER REFERENCES customers(id),
   customer_name        TEXT,
   customer_phone       TEXT,
   -- Delivery: apenas registrado. A logística de entrega é feita fora do sistema.
@@ -209,6 +246,8 @@ CREATE TABLE IF NOT EXISTS receivables (
   description     TEXT    NOT NULL,
   order_id        INTEGER REFERENCES orders(id),      -- pagamento de pedido de balcão/delivery
   bill_id         INTEGER REFERENCES table_bills(id), -- pagamento de conta de mesa
+  tab_id          INTEGER REFERENCES bill_tabs(id),   -- pagamento de uma comanda individual
+  customer_id     INTEGER REFERENCES customers(id),
   payment_method  TEXT    NOT NULL
                   CHECK (payment_method IN ('dinheiro','pix','cartao_debito','cartao_credito','fiado','outros')),
   amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
@@ -224,6 +263,7 @@ CREATE TABLE IF NOT EXISTS receivables (
 CREATE INDEX IF NOT EXISTS idx_orders_status       ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_bill         ON orders(bill_id);
 CREATE INDEX IF NOT EXISTS idx_bills_table         ON table_bills(table_id, status);
+CREATE INDEX IF NOT EXISTS idx_orders_customer     ON orders(customer_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_order   ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_status  ON order_items(status);
 CREATE INDEX IF NOT EXISTS idx_movements_ingredient ON ingredient_movements(ingredient_id);
