@@ -141,13 +141,14 @@ export class ProductsService {
 
   /**
    * Produtos ativos para o cardápio público; no combo, só as opções ainda à venda. Combo com
-   * grupo sem opções suficientes fica de fora (o pedido seria recusado).
+   * grupo sem nenhuma opção à venda fica de fora (o pedido seria recusado). Uma opção basta,
+   * mesmo em grupo de "escolha 2": a mesma opção pode ser repetida.
    */
   publicMenu(): PublicMenuItem[] {
     const products = this.list();
     const active = new Set(products.map((p) => p.id));
     const orderable = (p: Product) =>
-      p.comboGroups.every((g) => g.options.filter((o) => active.has(o.productId)).length >= g.chooseQuantity);
+      p.comboGroups.every((g) => g.options.some((o) => active.has(o.productId)));
     return products.filter(orderable).map((p) => ({
       id: p.id,
       name: p.name,

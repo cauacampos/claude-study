@@ -28,6 +28,14 @@ test("cardápio público: abre sem login e não mostra custo, ficha técnica nem
       comboGroups: [{ name: "Sobremesa", options: [{ productId: sobremesa.id }] }],
     });
     p.update(sobremesa.id, { active: false });
+    // "escolha 2" com uma só opção à venda continua pedível (2x a mesma opção)
+    p.create({
+      name: "Dois refris",
+      category: "combos",
+      kind: "combo",
+      priceCents: 1200,
+      comboGroups: [{ name: "Bebidas", chooseQuantity: 2, options: [{ productId: refri.id }, { productId: suco.id }] }],
+    });
 
     const res = await api.call("GET", "/public/menu");
     assert.equal(res.status, 200);
@@ -35,6 +43,7 @@ test("cardápio público: abre sem login e não mostra custo, ficha técnica nem
     assert.ok(!names.includes("Prato antigo"));
     assert.ok(!names.includes("Suco"));
     assert.ok(!names.includes("Combo doce"));
+    assert.ok(names.includes("Dois refris"));
     const combo = res.body.find((x: { name: string }) => x.name === "Combo");
     assert.deepEqual(combo.comboGroups, [{ name: "Bebida", chooseQuantity: 1, options: [{ name: "Refri", extraPriceCents: 0 }] }]);
     // só os campos públicos: nada de custo, margem, ficha técnica ou setor

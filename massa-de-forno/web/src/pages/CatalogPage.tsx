@@ -124,8 +124,8 @@ export function CatalogPage() {
                     {p.description && <p className="product__desc">{p.description}</p>}
                     {p.comboGroups.length > 0 && (
                       <ul className="combo-groups">
-                        {p.comboGroups.map((g) => (
-                          <li key={g.name}>
+                        {p.comboGroups.map((g, i) => (
+                          <li key={i}>
                             <strong>
                               {g.name}
                               {g.chooseQuantity > 1 ? ` (escolha ${g.chooseQuantity})` : ""}:

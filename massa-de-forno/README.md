@@ -293,7 +293,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   A comanda é separada por setor.
 - **Cardápio público** (`GET /public/menu`, sem login): os produtos ativos com nome, descrição,
   categoria, tipo, preço e, no combo, os grupos com as opções ainda à venda (e o acréscimo).
-  Não mostra ficha técnica, custo, margem nem setor.
+  Não mostra ficha técnica, custo, margem nem setor. Combo com um grupo sem nenhuma opção à
+  venda fica de fora (não daria para pedir).
 
 ### Combos
 - Combo (`kind: "combo"`) tem preço fechado e **grupos de escolha**. Ex.: *Combo Executivo*
