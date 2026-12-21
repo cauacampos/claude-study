@@ -149,7 +149,8 @@ export const updateOrderSchema = z.object({
 
 export const closeOrderSchema = z.object({
   discountCents: cents.optional(),
-  payments: paymentsSchema.min(1, "Informe ao menos uma forma de pagamento"),
+  // Pode vir vazio só quando o total é zero (ex.: pedido só com o prêmio de fidelidade)
+  payments: paymentsSchema.default([]),
 });
 
 export const cancelSchema = z.object({ reason: z.string().trim().min(1, "Informe o motivo") });
@@ -539,7 +540,9 @@ export class OrdersService {
           `Pedido #${orderId} é da mesa: ele é pago junto com a conta da mesa (POST /bills/${o.billId}/close)`,
         );
       }
-      if (o.totals.subtotalCents === 0) throw new AppError("Pedido sem itens não pode ser fechado; cancele-o");
+      if (!o.items.some((i) => i.status !== "cancelado")) {
+        throw new AppError("Pedido sem itens não pode ser fechado; cancele-o");
+      }
       if (d.discountCents !== undefined) {
         this.db.prepare("UPDATE orders SET discount_cents = ? WHERE id = ?").run(d.discountCents, orderId);
         o = this.get(orderId);

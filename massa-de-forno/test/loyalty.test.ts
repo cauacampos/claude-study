@@ -97,3 +97,19 @@ test("fidelidade: conta de mesa com cliente ganha carimbo e pode resgatar na mes
   assert.equal(s.loyalty.card(ana.id).availableRewards.length, 0);
   assert.throws(() => s.orders.redeemReward(o.id, reward.id), /venceu/);
 });
+
+test("fidelidade: pedido só com o prêmio fecha sem pagamento", () => {
+  const { s, ana, lasanha } = withProgram();
+  for (let i = 0; i < 3; i++) buy(s, ana.id, lasanha.id);
+  const reward = s.loyalty.card(ana.id).availableRewards[0]!;
+  const o = s.orders.create({ type: "balcao", customerId: ana.id, items: [] });
+  assert.throws(() => s.orders.close(o.id, {}), /sem itens/);
+  s.orders.redeemReward(o.id, reward.id);
+  const { order, receivables } = s.orders.close(o.id, {});
+  assert.equal(order.status, "fechado");
+  assert.equal(receivables.length, 0);
+  assert.equal(s.loyalty.getReward(reward.id).status, "resgatado");
+  // com valor a pagar, continua exigindo o pagamento
+  const outro = s.orders.create({ type: "balcao", items: [{ productId: lasanha.id }] });
+  assert.throws(() => s.orders.close(outro.id, {}), /Pagamentos somam 0/);
+});

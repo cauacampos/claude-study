@@ -363,7 +363,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - **Resgate**: `POST /orders/:id/redeem {"rewardId":1}` coloca o produto-prêmio no pedido a
   **preço zero** (vai para a cozinha como qualquer item). O pedido precisa ser do dono do prêmio
   (no pedido ou na conta da mesa). Se o item for removido/cancelado ou o pedido cancelado, o
-  prêmio volta a ficar disponível. Prêmio vencido não é aceito.
+  prêmio volta a ficar disponível. Prêmio vencido não é aceito. Um pedido de balcão/delivery
+  só com o prêmio (total zero) fecha sem pagamentos: `POST /orders/:id/close {}`.
 - `GET /loyalty/customers/:id` mostra o cartão: carimbos, quantos faltam e prêmios disponíveis.
 
 ### Relatórios
