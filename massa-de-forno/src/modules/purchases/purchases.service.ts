@@ -301,6 +301,8 @@ export class PurchasesService {
           batchCode: c?.batchCode ?? null,
           purchaseOrderId: id,
           reason: `Compra #${id} (${po.supplierName})`,
+          // bonificação (preço 0) não zera o custo do insumo
+          updateCost: price > 0,
         });
       }
       if (!anyReceived) throw new AppError("Nada foi recebido. Se a mercadoria não veio, cancele o pedido de compra");
