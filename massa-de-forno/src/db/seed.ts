@@ -12,7 +12,16 @@ rmSync(DB_PATH, { force: true });
 const db = openDatabase(DB_PATH);
 const s = createServices(db);
 
+// Usuários de exemplo (SÓ PARA DESENVOLVIMENTO — troque as senhas em uso real).
+const SEED_PASSWORD = "massa123";
+
 transaction(db, () => {
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: SEED_PASSWORD, role: "dono" });
+  s.users.create({ name: "Gerente", username: "gerente", password: SEED_PASSWORD, role: "gerente" }, dono);
+  s.users.create({ name: "Caixa", username: "caixa", password: SEED_PASSWORD, role: "caixa" }, dono);
+  s.users.create({ name: "Garçom João", username: "joao", password: SEED_PASSWORD, role: "garcom" }, dono);
+  s.users.create({ name: "Cozinha", username: "cozinha", password: SEED_PASSWORD, role: "cozinha" }, dono);
+
   // Insumos: [nome, unidade, estoque, mínimo, custo por unidade em centavos]
   const ingredientData = [
     ["Farinha de trigo", "kg", 25, 10, 550],
@@ -96,4 +105,5 @@ transaction(db, () => {
 });
 
 console.log(`Banco populado em ${DB_PATH}`);
+console.log(`Usuários: dono, gerente, caixa, joao (garçom), cozinha — senha "${SEED_PASSWORD}"`);
 db.close();

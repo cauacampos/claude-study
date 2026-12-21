@@ -52,8 +52,7 @@ Organizadas por área, com uma prioridade sugerida (⭐ = mais importante para c
 - Ticket médio por garçom.
 
 ## Pessoas e segurança
-- ⭐ **Usuários e login** com perfis (dono, gerente, caixa, garçom, cozinha) e permissões
-  (ex.: só gerente dá desconto ou cancela pedido).
+- ✅ **Usuários e login** com perfis e permissões — feito.
 - **Auditoria** — quem fez cada ação (cancelamentos, descontos, ajustes de estoque).
 - **Comissão/10% do garçom** — quanto cada garçom gerou de taxa de serviço.
 - **Escala e ponto** de funcionários.

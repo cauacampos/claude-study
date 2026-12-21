@@ -11,6 +11,8 @@ import { ordersRoutes } from "./modules/orders/orders.routes.js";
 import { payablesRoutes } from "./modules/payables/payables.routes.js";
 import { receivablesRoutes } from "./modules/receivables/receivables.routes.js";
 import { reportsRoutes } from "./modules/reports/reports.routes.js";
+import { authRoutes, usersRoutes } from "./modules/users/users.routes.js";
+import { requireAuth } from "./http/auth.js";
 
 /** Cria a aplicação HTTP. Recebe o banco por parâmetro para facilitar testes. */
 export function createApp(db: Database) {
@@ -21,6 +23,11 @@ export function createApp(db: Database) {
   app.get("/health", (_req, res) => {
     res.json({ status: "ok", app: "Massa de Forno" });
   });
+  app.use("/auth", authRoutes(services.users));
+
+  // Daqui para baixo, tudo exige login (header Authorization: Bearer <token>).
+  app.use(requireAuth(services.users));
+  app.use("/users", usersRoutes(services.users));
   app.use("/ingredients", ingredientsRoutes(services.ingredients));
   app.use("/products", productsRoutes(services.products));
   app.use("/tables", tablesRoutes(services.tables, services.bills));

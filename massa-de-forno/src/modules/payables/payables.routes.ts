@@ -1,9 +1,12 @@
 import { Router } from "express";
+import { ADMIN } from "../../shared/auth.js";
+import { allow } from "../../http/auth.js";
 import type { PayablesService } from "./payables.service.js";
 import { idParam } from "../../shared/validation.js";
 
 export function payablesRoutes(service: PayablesService): Router {
   const r = Router();
+  r.use(allow(ADMIN));
   // GET /payables?status=vencida&category=fornecedor&from=2026-12-01&to=2026-12-31
   r.get("/", (req, res) => {
     res.json(service.list(req.query as Record<string, string>));

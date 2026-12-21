@@ -149,6 +149,7 @@ export interface Order {
   serviceFeePercent: number;
   notes: string | null;
   cancelReason: string | null;
+  createdBy: number | null;
   items: OrderItem[];
   totals: OrderTotals;
   createdAt: string;
@@ -206,17 +207,18 @@ export class OrdersService {
     return this.toOrder(row);
   }
 
-  create(input: z.input<typeof createOrderSchema>): Order {
+  /** `userId` = quem lançou o pedido (garçom), usado nos relatórios. */
+  create(input: z.input<typeof createOrderSchema>, userId: number | null = null): Order {
     const d = createOrderSchema.parse(input);
     return transaction(this.db, () => {
       // Pedido de mesa entra na conta aberta da mesa (abre uma se for o primeiro).
-      const billId = d.type === "mesa" ? this.deps.tables.ensureOpenBill(d.tableId!) : null;
+      const billId = d.type === "mesa" ? this.deps.tables.ensureOpenBill(d.tableId!, userId) : null;
       const now = nowIso();
       const { lastInsertRowid } = this.db
         .prepare(
           `INSERT INTO orders (type, table_id, bill_id, customer_name, customer_phone, delivery_address, delivery_fee_cents,
-                               service_fee_percent, notes, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                               service_fee_percent, notes, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           d.type,
@@ -228,6 +230,7 @@ export class OrdersService {
           d.deliveryFeeCents ?? 0,
           d.serviceFeePercent ?? 0,
           d.notes ?? null,
+          userId,
           now,
           now,
         );
@@ -455,6 +458,7 @@ export class OrdersService {
       serviceFeePercent: r.service_fee_percent,
       notes: r.notes,
       cancelReason: r.cancel_reason,
+      createdBy: r.created_by,
       items,
       totals,
       createdAt: r.created_at,

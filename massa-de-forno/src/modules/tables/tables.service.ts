@@ -95,22 +95,22 @@ export class TablesService {
    * Abre uma conta na mesa (clientes sentaram) e marca a mesa como ocupada.
    * Mesa reservada pode ser aberta: significa que o cliente da reserva chegou.
    */
-  openBill(id: number, data: { customerName?: string; notes?: string } = {}): number {
+  openBill(id: number, data: { customerName?: string; notes?: string } = {}, userId: number | null = null): number {
     const table = this.get(id);
     if (table.status === "inativa") throw new AppError(`Mesa ${table.number} está inativa`);
     if (table.openBillId) {
       throw new ConflictError(`Mesa ${table.number} já tem a conta #${table.openBillId} aberta`);
     }
     const { lastInsertRowid } = this.db
-      .prepare("INSERT INTO table_bills (table_id, customer_name, notes, opened_at) VALUES (?, ?, ?, ?)")
-      .run(id, data.customerName ?? null, data.notes ?? null, nowIso());
+      .prepare("INSERT INTO table_bills (table_id, customer_name, notes, opened_by, opened_at) VALUES (?, ?, ?, ?, ?)")
+      .run(id, data.customerName ?? null, data.notes ?? null, userId, nowIso());
     this.writeStatus(id, "ocupada");
     return Number(lastInsertRowid);
   }
 
   /** Conta aberta da mesa; abre uma nova se ainda não houver (primeiro pedido). */
-  ensureOpenBill(id: number): number {
-    return this.get(id).openBillId ?? this.openBill(id);
+  ensureOpenBill(id: number, userId: number | null = null): number {
+    return this.get(id).openBillId ?? this.openBill(id, {}, userId);
   }
 
   private baseSelect(): string {

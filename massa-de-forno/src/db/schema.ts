@@ -7,8 +7,38 @@
  * - Datas com hora usam ISO 8601 (ex.: 2026-12-21T19:30:00.000Z).
  * - Datas sem hora (vencimentos) usam o formato YYYY-MM-DD.
  */
+/**
+ * Versão da estrutura do banco. Aumente sempre que mudar uma tabela: bancos
+ * criados com versão antiga são recusados com uma mensagem pedindo o seed.
+ * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
+ */
+export const SCHEMA_VERSION = 2;
+
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
+
+-- ---------------------------------------------------------------------------
+-- USUÁRIOS E LOGIN
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS users (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  name           TEXT    NOT NULL,
+  username       TEXT    NOT NULL UNIQUE,
+  password_hash  TEXT    NOT NULL, -- scrypt$sal$hash (a senha nunca é guardada)
+  role           TEXT    NOT NULL CHECK (role IN ('dono','gerente','caixa','garcom','cozinha')),
+  active         INTEGER NOT NULL DEFAULT 1,
+  last_login_at  TEXT,
+  created_at     TEXT    NOT NULL,
+  updated_at     TEXT    NOT NULL
+);
+
+-- Sessões de login. Guardamos só o hash do token: quem ler o banco não consegue se passar pelo usuário.
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  token_hash  TEXT    PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id),
+  created_at  TEXT    NOT NULL,
+  expires_at  TEXT    NOT NULL
+);
 
 -- ---------------------------------------------------------------------------
 -- INSUMOS (estoque)
@@ -82,6 +112,7 @@ CREATE TABLE IF NOT EXISTS table_bills (
   service_fee_percent  REAL    NOT NULL DEFAULT 10, -- taxa de serviço (10% do garçom)
   discount_cents       INTEGER NOT NULL DEFAULT 0,
   notes                TEXT,
+  opened_by            INTEGER REFERENCES users(id), -- garçom/usuário que abriu a conta
   opened_at            TEXT    NOT NULL,
   closed_at            TEXT
 );
@@ -105,6 +136,7 @@ CREATE TABLE IF NOT EXISTS orders (
   discount_cents       INTEGER NOT NULL DEFAULT 0,
   notes                TEXT,
   cancel_reason        TEXT,
+  created_by           INTEGER REFERENCES users(id), -- garçom/usuário que lançou o pedido
   created_at           TEXT    NOT NULL,
   updated_at           TEXT    NOT NULL,
   closed_at            TEXT

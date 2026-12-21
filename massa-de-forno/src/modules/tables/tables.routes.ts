@@ -3,32 +3,35 @@ import { z } from "zod";
 import { TABLE_STATUSES, type TablesService } from "./tables.service.js";
 import type { BillsService } from "../bills/bills.service.js";
 import { idParam } from "../../shared/validation.js";
+import { ADMIN, EVERYONE, FLOOR } from "../../shared/auth.js";
+import { allow, currentUser } from "../../http/auth.js";
 
 export function tablesRoutes(service: TablesService, bills: BillsService): Router {
   const r = Router();
   // GET /tables?status=livre
-  r.get("/", (req, res) => {
+  r.get("/", allow(EVERYONE), (req, res) => {
     const status = z.enum(TABLE_STATUSES).optional().parse(req.query.status);
     res.json(service.list({ status }));
   });
-  r.get("/:id", (req, res) => {
+  r.get("/:id", allow(EVERYONE), (req, res) => {
     res.json(service.get(idParam.parse(req.params.id)));
   });
-  r.post("/", (req, res) => {
+  r.post("/", allow(ADMIN), (req, res) => {
     res.status(201).json(service.create(req.body));
   });
-  r.patch("/:id", (req, res) => {
+  r.patch("/:id", allow(ADMIN), (req, res) => {
     res.json(service.update(idParam.parse(req.params.id), req.body));
   });
-  r.post("/:id/status", (req, res) => {
+  // Reservar/liberar/inativar: salão
+  r.post("/:id/status", allow(FLOOR), (req, res) => {
     res.json(service.setStatus(idParam.parse(req.params.id), req.body));
   });
   // Clientes sentaram: abre a conta da mesa (o primeiro pedido também abre sozinho)
-  r.post("/:id/open", (req, res) => {
-    res.status(201).json(bills.open(idParam.parse(req.params.id), req.body ?? {}));
+  r.post("/:id/open", allow(FLOOR), (req, res) => {
+    res.status(201).json(bills.open(idParam.parse(req.params.id), req.body ?? {}, currentUser(req).id));
   });
   // Conta aberta da mesa, com todos os pedidos e o total
-  r.get("/:id/bill", (req, res) => {
+  r.get("/:id/bill", allow(FLOOR), (req, res) => {
     res.json(bills.getOpenByTable(idParam.parse(req.params.id)));
   });
   return r;

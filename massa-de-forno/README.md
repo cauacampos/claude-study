@@ -36,9 +36,47 @@ npm run dev
 
 A API sobe em `http://localhost:3000`. O banco fica em `data/massa-de-forno.db`
 (variáveis `PORT` e `DB_PATH` mudam isso). `npm run seed` **apaga** o banco e recria com
-dados de exemplo (insumos, 5 pratos/bebidas com ficha técnica, 8 mesas e 3 contas a pagar).
+dados de exemplo (insumos, 5 pratos/bebidas com ficha técnica, 8 mesas, 3 contas a pagar e um
+usuário de cada perfil: `dono`, `gerente`, `caixa`, `joao` (garçom) e `cozinha`, todos com a
+senha `massa123` — só para desenvolvimento).
 
 Outros comandos: `npm test` (testes), `npm run typecheck` (checagem de tipos).
+
+## Login e permissões
+
+Toda rota exige login, menos `GET /health`, `POST /auth/setup` e `POST /auth/login`.
+
+1. Entre com usuário e senha e receba um **token** (vale 12 horas, um turno):
+
+   ```bash
+   curl -X POST localhost:3000/auth/login -H 'content-type: application/json' \
+     -d '{"username":"dono","password":"massa123"}'
+   ```
+
+2. Envie o token em todas as chamadas, no header `Authorization: Bearer <token>`.
+   Nos exemplos abaixo, guarde-o numa variável:
+
+   ```bash
+   TOKEN=cole_o_token_aqui
+   ```
+
+Em um banco vazio (sem seed), o primeiro usuário é criado com `POST /auth/setup`
+(`{"name","username","password"}`); ele vira o **dono**. Depois disso, o setup é bloqueado.
+
+| Perfil | O que pode fazer |
+|---|---|
+| `dono` / `gerente` | tudo: cadastros, usuários, descontos, cancelamentos, financeiro e relatórios (só o dono cria/altera outro dono) |
+| `caixa` | o que o garçom faz + receber pagamentos (fechar pedidos e contas) e contas a receber |
+| `garcom` | abrir mesas, lançar e acompanhar pedidos, ver a conta da mesa |
+| `cozinha` | ver pedidos, avançar o preparo, registrar perdas/ajustes de estoque |
+
+Regras de segurança:
+- A senha é guardada com **scrypt** (hash + sal) e nunca volta na API. Do token também só
+  guardamos o hash.
+- Usuário ou senha errados dão a mesma mensagem (não revela quais usuários existem).
+- Desativar um usuário ou trocar sua senha derruba os logins abertos dele.
+- **Desconto só por dono/gerente**, em qualquer lugar (pedido, conta da mesa, fechamento).
+- Cada pedido guarda quem o lançou (`createdBy`) e cada conta de mesa quem a abriu (`openedBy`).
 
 ## Organização do código
 
@@ -48,8 +86,10 @@ src/
   app.ts               # monta o Express: rotas + tratamento de erros
   services.ts          # cria os serviços e liga um ao outro
   db/                  # conexão, esquema (tabelas) e seed
-  shared/              # erros, datas, validações reutilizáveis
+  http/                # middlewares HTTP (login e permissões)
+  shared/              # erros, datas, validações, senhas/tokens
   modules/
+    users/             # usuários, login e sessões
     ingredients/       # insumos e movimentações de estoque
     products/          # cardápio e ficha técnica
     tables/            # mesas
@@ -136,7 +176,13 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 
 | Método | Rota | O que faz |
 |---|---|---|
-| GET | `/health` | verifica se a API está no ar |
+| GET | `/health` | verifica se a API está no ar (público) |
+| POST | `/auth/setup` | primeiro acesso: cria o dono (público, só com banco vazio) |
+| POST | `/auth/login` | entrar e receber o token (público) |
+| POST | `/auth/logout` | sair (invalida o token) |
+| GET | `/auth/me` · POST `/auth/me/password` | meu usuário / trocar minha senha |
+| GET/POST | `/users` | listar / criar usuário (dono e gerente) |
+| GET/PATCH | `/users/:id` | ver / editar (nome, perfil, ativo, senha) |
 | GET/POST | `/ingredients` | listar (`?lowStock=true`) / criar insumo |
 | GET/PATCH | `/ingredients/:id` | ver / editar |
 | GET/POST | `/ingredients/:id/movements` | histórico / registrar entrada, saída, ajuste |
@@ -166,51 +212,54 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 | GET | `/reports/summary?from=&to=` | vendas (conta de mesa paga = 1 venda), financeiro e estoque baixo |
 
 Erros voltam como `{ "error": "mensagem" }` com status 400 (dados inválidos, com `issues`),
-404 (não encontrado), 409 (conflito de estado, ex.: pagar conta já paga) ou 500.
+401 (sem login ou token inválido/expirado), 403 (perfil sem permissão), 404 (não encontrado),
+409 (conflito de estado, ex.: pagar conta já paga) ou 500.
+
+Nos exemplos abaixo, `$TOKEN` é o token de um usuário com permissão (ex.: `dono`).
 
 ### Exemplo: um atendimento na mesa 1
 
 Primeiro pedido: 2 lasanhas. A conta da mesa abre sozinha.
 
 ```bash
-curl -X POST localhost:3000/orders -H 'content-type: application/json' \
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders -H 'content-type: application/json' \
   -d '{"type":"mesa","tableId":1,"items":[{"productId":1,"quantity":2}]}'
 ```
 
 Cozinha: em preparo → pronto → entregue (rode 3 vezes). A mesa continua ocupada.
 
 ```bash
-curl -X POST localhost:3000/orders/1/advance
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders/1/advance
 ```
 
 Os clientes pedem um refrigerante: o pedido 2 entra na mesma conta. Avance-o até entregue também.
 
 ```bash
-curl -X POST localhost:3000/orders -H 'content-type: application/json' \
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders -H 'content-type: application/json' \
   -d '{"type":"mesa","tableId":1,"items":[{"productId":4}]}'
 ```
 
 Ver a conta da mesa, com os dois pedidos e o total:
 
 ```bash
-curl localhost:3000/tables/1/bill
+curl -H "authorization: Bearer $TOKEN" localhost:3000/tables/1/bill
 ```
 
 Pagar a conta (2 × 48,90 + 7,00 + 10% = R$ 115,28). Só aqui a mesa fica livre:
 
 ```bash
-curl -X POST localhost:3000/bills/1/close -H 'content-type: application/json' \
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/bills/1/close -H 'content-type: application/json' \
   -d '{"payments":[{"method":"pix","amountCents":11528}]}'
 ```
 
 ```bash
-curl localhost:3000/reports/summary
+curl -H "authorization: Bearer $TOKEN" localhost:3000/reports/summary
 ```
 
 ### Exemplo: pedido delivery
 
 ```bash
-curl -X POST localhost:3000/orders -H 'content-type: application/json' \
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders -H 'content-type: application/json' \
   -d '{"type":"delivery","customerName":"Ana","customerPhone":"11999990000","deliveryAddress":"Rua das Flores, 10","deliveryFeeCents":800,"items":[{"productId":2}]}'
 ```
 
@@ -218,7 +267,7 @@ O delivery é pago no próprio pedido (use o `id` devolvido na criação; seguin
 acima em um banco recém-criado, é o pedido 3). R$ 45,90 + R$ 8,00 de entrega:
 
 ```bash
-curl -X POST localhost:3000/orders/3/close -H 'content-type: application/json' \
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders/3/close -H 'content-type: application/json' \
   -d '{"payments":[{"method":"dinheiro","amountCents":5390}]}'
 ```
 
@@ -227,5 +276,5 @@ curl -X POST localhost:3000/orders/3/close -H 'content-type: application/json' \
 Veja [`docs/features-sugeridas.md`](docs/features-sugeridas.md) para ideias de funcionalidades
 que costumam existir em sistemas de restaurante e ainda não estão aqui.
 
-> Se você já tinha um banco criado antes da conta da mesa existir, rode `npm run seed` de novo:
-> ele recria o banco com a estrutura nova (os dados de exemplo são refeitos).
+> Quando a estrutura do banco muda, a API se recusa a abrir um banco antigo e pede para rodar
+> `npm run seed` de novo (ele recria o banco com a estrutura nova e os dados de exemplo).

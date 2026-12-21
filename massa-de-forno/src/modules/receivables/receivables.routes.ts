@@ -1,9 +1,12 @@
 import { Router } from "express";
+import { CASHIER } from "../../shared/auth.js";
+import { allow } from "../../http/auth.js";
 import type { ReceivablesService } from "./receivables.service.js";
 import { idParam } from "../../shared/validation.js";
 
 export function receivablesRoutes(service: ReceivablesService): Router {
   const r = Router();
+  r.use(allow(CASHIER));
   // GET /receivables?status=pendente&from=2026-12-01&to=2026-12-31
   r.get("/", (req, res) => {
     res.json(service.list(req.query as Record<string, string>));

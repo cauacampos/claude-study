@@ -67,6 +67,7 @@ export interface Bill {
   customerName: string | null;
   serviceFeePercent: number;
   notes: string | null;
+  openedBy: number | null;
   orders: Order[];
   /** Pedidos que ainda não foram entregues à mesa (impedem o pagamento). */
   pendingOrderIds: number[];
@@ -119,9 +120,9 @@ export class BillsService {
   }
 
   /** Abre a conta antes do primeiro pedido (clientes sentaram). */
-  open(tableId: number, input: z.input<typeof openBillSchema> = {}): Bill {
+  open(tableId: number, input: z.input<typeof openBillSchema> = {}, userId: number | null = null): Bill {
     const data = openBillSchema.parse(input);
-    return transaction(this.db, () => this.get(this.deps.tables.openBill(tableId, data)));
+    return transaction(this.db, () => this.get(this.deps.tables.openBill(tableId, data, userId)));
   }
 
   update(id: number, input: z.input<typeof updateBillSchema>): Bill {
@@ -217,6 +218,7 @@ export class BillsService {
       customerName: r.customer_name,
       serviceFeePercent: r.service_fee_percent,
       notes: r.notes,
+      openedBy: r.opened_by,
       orders,
       pendingOrderIds: valid.filter((o) => o.status !== "entregue" && o.status !== "fechado").map((o) => o.id),
       totals: {

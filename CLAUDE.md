@@ -16,5 +16,8 @@ API de gestão de restaurante — Node 22 + TypeScript (tsx), Express 5, Zod, `n
 - Mesa: pedidos ficam na conta da mesa (`table_bills`, módulo `bills`). Pedido entregue não
   libera a mesa; só pagar a conta (`BillsService.close`) libera. Balcão/delivery são pagos
   pedido a pedido (`OrdersService.close`).
+- Login: toda rota (menos /health e /auth/login|setup) exige token; permissões por perfil com
+  `allow(...)` de `src/http/auth.ts` nos `*.routes.ts`. Desconto só dono/gerente (`assertCanDiscount`).
+- Mudou tabela? Aumente `SCHEMA_VERSION` em `src/db/schema.ts` (bancos antigos pedem `npm run seed`).
 - Ao mudar uma regra, atualize o teste em `test/` e a seção correspondente do README.
 - Sem interface visual por enquanto (o usuário vai planejar o fluxo de telas).

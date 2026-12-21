@@ -23,3 +23,19 @@ export class ConflictError extends AppError {
     this.name = "ConflictError";
   }
 }
+
+/** Usuário não autenticado (sem login ou token inválido/expirado). */
+export class UnauthorizedError extends AppError {
+  constructor(message = "Faça login para continuar") {
+    super(message, 401);
+    this.name = "UnauthorizedError";
+  }
+}
+
+/** Usuário autenticado, mas sem permissão para a ação. */
+export class ForbiddenError extends AppError {
+  constructor(message = "Seu perfil não tem permissão para esta ação") {
+    super(message, 403);
+    this.name = "ForbiddenError";
+  }
+}

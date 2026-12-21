@@ -6,6 +6,7 @@ import { OrdersService } from "./modules/orders/orders.service.js";
 import { PayablesService } from "./modules/payables/payables.service.js";
 import { ReceivablesService } from "./modules/receivables/receivables.service.js";
 import { BillsService } from "./modules/bills/bills.service.js";
+import { UsersService } from "./modules/users/users.service.js";
 import { ReportsService } from "./modules/reports/reports.service.js";
 
 /**
@@ -13,6 +14,7 @@ import { ReportsService } from "./modules/reports/reports.service.js";
  * como as peças se conectam (injeção de dependência "manual").
  */
 export function createServices(db: Database) {
+  const users = new UsersService(db);
   const ingredients = new IngredientsService(db);
   const products = new ProductsService(db);
   const tables = new TablesService(db);
@@ -21,7 +23,7 @@ export function createServices(db: Database) {
   const orders = new OrdersService(db, { ingredients, products, tables, receivables });
   const bills = new BillsService(db, { tables, orders, receivables });
   const reports = new ReportsService(db);
-  return { ingredients, products, tables, orders, bills, payables, receivables, reports };
+  return { users, ingredients, products, tables, orders, bills, payables, receivables, reports };
 }
 
 export type Services = ReturnType<typeof createServices>;
