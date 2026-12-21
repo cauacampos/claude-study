@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Banknote, ChefHat, FileText, Plus, Trash2, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { Bill, LoyaltyReward, Order, PaymentMethod } from "../../api/types";
@@ -19,7 +19,8 @@ interface Props {
   cashOpen: boolean;
   canDiscount: boolean;
   /** Algo mudou na conta (pagamento parcial, taxa, entrega): recarregar. */
-  onChanged: () => void;
+  /** Recarrega os dados; o painel espera terminar antes de liberar os botões. */
+  onChanged: () => Promise<void> | void;
   /** Conta/pedido encerrado: mensagem para mostrar na tela. */
   onDone: (message: string) => void;
   onClose: () => void;
@@ -61,6 +62,19 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
+  /** A comanda escolhida acabou de ser paga por este painel (não é surpresa ela sumir). */
+  const paidTabHere = useRef(false);
+
+  // A comanda escolhida sumiu (paga em outro lugar, itens cancelados): volta para a conta toda
+  // sem levar junto os valores lançados para ela.
+  useEffect(() => {
+    if (tabId === null || part) return;
+    setTabId(null);
+    setLines([]);
+    setShareCents(null);
+    if (!paidTabHere.current) setError("Essa comanda já não tem saldo. Voltamos para a conta toda; lance de novo.");
+    paidTabHere.current = false;
+  }, [tabId, part]);
 
   // Quanto falta pagar no que foi escolhido (já com o desconto digitado).
   const due = useMemo(() => {
@@ -121,8 +135,9 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
         label: `Receber ${money(sum)} de ${part.label}`,
         run: async () => {
           await api(`/bills/${b.id}/pay`, { method: "POST", body: { tabId: part.tabId ?? undefined, payments } });
+          paidTabHere.current = sum === due;
           setLines([]);
-          onChanged();
+          await onChanged();
         },
       };
     }
@@ -134,7 +149,7 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
           if (shareCents !== null && sum === shareCents) setSharesPaid((n) => n + 1);
           setShareCents(null);
           setLines([]);
-          onChanged();
+          await onChanged();
         },
       };
     }
@@ -175,13 +190,19 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
   /** Garçom esqueceu de marcar: leva até "entregue" um pedido que a cozinha já recebeu. */
   function markDelivered(orderId: number) {
     void run(async () => {
-      let status = "";
+      // Os dados da tela podem ter até 15 s: confere agora se entrou item novo, ainda não enviado.
+      const fresh = await api<Order>(`/orders/${orderId}`);
+      if (fresh.items.some((i) => i.status === "pendente")) {
+        await onChanged();
+        throw new Error(`O pedido #${orderId} tem item ainda não enviado à cozinha.`);
+      }
+      let status = fresh.status;
       try {
         for (let i = 0; i < 3 && status !== "entregue"; i++) {
           status = (await api<Order>(`/orders/${orderId}/advance`, { method: "POST" })).status;
         }
       } finally {
-        onChanged();
+        await onChanged();
       }
       if (status !== "entregue") throw new Error(`O pedido #${orderId} não chegou a "entregue"; confira na cozinha.`);
     });
@@ -192,7 +213,7 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
   function toggleServiceFee(on: boolean) {
     void run(async () => {
       await api(`/bills/${bill!.id}`, { method: "PATCH", body: { serviceFeePercent: on ? SERVICE_FEE : 0 } });
-      onChanged();
+      await onChanged();
     });
   }
 
@@ -284,7 +305,7 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
           <section className="pos-section">
             <h3>O que pagar</h3>
             <div className="chips-scroll" role="radiogroup" aria-label="O que pagar">
-              <button type="button" role="radio" aria-checked={whole} className="cat-tab" onClick={() => { setTabId(null); setLines([]); }}>
+              <button type="button" role="radio" aria-checked={whole} className="cat-tab" onClick={() => { setTabId(null); setLines([]); setShareCents(null); }}>
                 Conta toda <span className="tab__count">{money(bill.totals.remainingCents)}</span>
               </button>
               {openParts.map((p) => (
@@ -297,6 +318,7 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
                   onClick={() => {
                     setTabId(p.tabId);
                     setLines([]);
+                    setShareCents(null);
                   }}
                 >
                   {p.label} <span className="tab__count">{money(p.remainingCents)}</span>
@@ -394,6 +416,7 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
             <button
               type="button"
               className="btn btn--small"
+              disabled={busy}
               onClick={() => {
                 const m = methods.find((x) => x.code === lines[0]?.method) ?? methods[0];
                 setShareCents(shares[0]);
@@ -430,7 +453,10 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
                       <button
                         type="button"
                         className="icon-btn icon-btn--ghost"
-                        onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))}
+                        onClick={() => {
+                          setLines((ls) => ls.filter((x) => x.id !== l.id));
+                          setShareCents(null);
+                        }}
                         aria-label={`Remover ${m?.name ?? l.method}`}
                       >
                         <Trash2 size={16} />
