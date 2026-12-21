@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { AppError } from "../../shared/errors.js";
 import type { ProductsService } from "../products/products.service.js";
 import type { TablesService } from "../tables/tables.service.js";
 import type { OrdersService } from "../orders/orders.service.js";
@@ -10,7 +11,14 @@ import type { OrdersService } from "../orders/orders.service.js";
  */
 export function publicRoutes(deps: { products: ProductsService; tables: TablesService; orders: OrdersService }): Router {
   const r = Router();
-  const token = z.string().min(8).max(64);
+  // Código com formato errado (link cortado) é tratado como QR inválido: 404, como o desconhecido.
+  const token = {
+    parse(value: unknown): string {
+      const r = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).safeParse(value);
+      if (!r.success) throw new AppError("QR code inválido ou mesa fora de uso", 404);
+      return r.data;
+    },
+  };
 
   r.get("/menu", (_req, res) => {
     res.json(deps.products.publicMenu());

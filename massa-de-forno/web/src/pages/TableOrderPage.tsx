@@ -9,7 +9,7 @@ import { Modal } from "../components/Modal";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { money } from "../lib/format";
 import { usePolling } from "../lib/usePolling";
-import { addLine, choicesLabel, lineTotal, quantityOf, setQuantity, type CartLine, type Choice } from "./pos/cart";
+import { addLine, choicesLabel, lineKey, lineTotal, quantityOf, setQuantity, type CartLine, type Choice } from "./pos/cart";
 import { ComboModal } from "./pos/ComboModal";
 import { Stepper } from "./pos/Stepper";
 
@@ -225,7 +225,7 @@ export function TableOrderPage() {
             const product = byId.get(p.id)!;
             if (p.kind === "combo") {
               return (
-                <button type="button" className="btn btn--small btn--primary" onClick={() => setCombo(product)}>
+                <button type="button" className="btn btn--small btn--primary" disabled={count >= MAX_UNITS} onClick={() => setCombo(product)}>
                   <Plus size={14} aria-hidden /> Montar
                 </button>
               );
@@ -254,10 +254,13 @@ export function TableOrderPage() {
       {combo && (
         <ComboModal
           product={combo}
-          maxQuantity={Math.max(1, Math.min(MAX_PER_LINE, MAX_UNITS - count))}
+          maxQuantity={Math.min(MAX_PER_LINE, MAX_UNITS - count)}
           onClose={() => setCombo(null)}
           onAdd={(quantity: number, choices: Choice[], comboNotes: string) => {
-            setCart((c) => addLine(c, combo, quantity, choices, comboNotes));
+            // O mesmo combo com as mesmas escolhas soma na mesma linha: não passa de 20.
+            const same = cart.find((l) => l.key === lineKey(combo.id, choices, comboNotes))?.quantity ?? 0;
+            const n = Math.min(quantity, MAX_PER_LINE - same);
+            if (n > 0) setCart((c) => addLine(c, combo, n, choices, comboNotes));
             setCombo(null);
           }}
         />

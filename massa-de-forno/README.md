@@ -403,7 +403,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   `POST /orders/:id/advance` não envia pedido do QR).
 - O garçom também pode **recusar** (`POST /orders/:id/reject` com `reason`), só pedidos do QR
   que ainda não foram enviados. Se foi o próprio QR que abriu a conta (ninguém da equipe abriu,
-  sem cliente, comanda nem mesa juntada) e ela ficou sem pedido e sem pagamento, a conta é
+  sem cliente, nome, observação, desconto, comanda nem mesa juntada) e ela ficou sem pedido e
+  sem pagamento, a conta é
   cancelada e a mesa volta a ficar livre: quem só "testou" não prende a mesa. Conta aberta
   pelo garçom nunca é cancelada assim.
 - Limites contra abuso: até 20 linhas e 30 unidades por pedido, até 20 de cada item,
@@ -412,7 +413,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   confirmação").
 - O cliente acompanha só os pedidos que fez: `GET /public/tables/<código>/orders?ids=8,9`
   devolve, de cada pedido do QR **daquela mesa** que seja da conta aberta agora (ou recusado
-  nas últimas 2 h), os itens, o total e a situação
+  nas últimas 2 h numa conta que ficou vazia e foi cancelada), os itens, o total e a situação
   (`aguardando`, `na_cozinha`, `pronto`, `entregue`, `fechado` ou `recusado`). Nada da equipe
   (quem lançou, custos) aparece, nem o que clientes de visitas anteriores pediram.
 - Enquanto houver pedido do QR não enviado, a conta da mesa não fecha (como qualquer pedido

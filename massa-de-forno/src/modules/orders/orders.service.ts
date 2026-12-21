@@ -719,8 +719,8 @@ export class OrdersService {
 
   /**
    * Pedidos do QR code desta mesa, para o cliente acompanhar (só os ids que ele fez). Só os da
-   * conta aberta agora e os recusados das últimas 2 h: quem tem o código não vê o que os
-   * clientes de visitas anteriores pediram.
+   * conta aberta agora e os recusados nas últimas 2 h que deixaram a conta vazia (cancelada):
+   * quem tem o código não vê o que os clientes de visitas anteriores pediram.
    */
   customerOrders(tableId: number, ids: number[]): CustomerOrderView[] {
     const wanted = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0).slice(0, 20);
@@ -731,7 +731,8 @@ export class OrdersService {
       .prepare(
         `SELECT id FROM orders
          WHERE table_id = ? AND source = 'cliente' AND id IN (${wanted.map(() => "?").join(",")})
-           AND (bill_id = ? OR (status = 'cancelado' AND created_at >= ?))
+           AND (bill_id = ? OR (status = 'cancelado' AND closed_at >= ?
+                AND bill_id IN (SELECT id FROM table_bills WHERE status = 'cancelada')))
          ORDER BY id`,
       )
       .all(tableId, ...wanted, billId, recent) as { id: number }[];
@@ -783,7 +784,8 @@ export class OrdersService {
               + (SELECT COUNT(*) FROM bill_tabs WHERE bill_id = b.id)
               + (SELECT COUNT(*) FROM bill_tables WHERE bill_id = b.id) AS busy
          FROM table_bills b
-         WHERE b.id = ? AND b.status = 'aberta' AND b.opened_by IS NULL AND b.customer_id IS NULL`,
+         WHERE b.id = ? AND b.status = 'aberta' AND b.opened_by IS NULL AND b.customer_id IS NULL
+           AND b.customer_name IS NULL AND b.notes IS NULL AND b.discount_cents = 0`,
       )
       .get(billId) as { table_id: number; busy: number } | undefined;
     if (!row || row.busy > 0) return;

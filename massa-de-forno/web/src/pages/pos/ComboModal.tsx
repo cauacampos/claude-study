@@ -95,7 +95,7 @@ export function ComboModal(props: {
         })}
         <label className="field">
           <span>Observação (opcional)</span>
-          <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="ex.: sem cebola" />
+          <input value={notes} maxLength={140} onChange={(e) => setNotes(e.target.value)} placeholder="ex.: sem cebola" />
         </label>
         <div className="combo-foot">
           <Stepper
