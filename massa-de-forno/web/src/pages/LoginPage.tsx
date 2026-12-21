@@ -24,7 +24,7 @@ export function LoginPage() {
       .catch(() => undefined);
   }, []);
 
-  const from = (location.state as { from?: string } | null)?.from ?? "/";
+  const from = (location.state as { from?: string } | null)?.from ?? "/painel";
   if (user) return <Navigate to={from} replace />;
   if (needsSetup) return <Navigate to="/primeiro-acesso" replace />;
 
@@ -86,6 +86,8 @@ export function LoginPage() {
           Ainda não tem acesso? Peça ao dono ou gerente para cadastrar você.
           <br />
           Sistema novo? <Link to="/primeiro-acesso">Primeiro acesso</Link>
+          <br />
+          <Link to="/">Ver o cardápio</Link>
         </p>
       </form>
     </div>

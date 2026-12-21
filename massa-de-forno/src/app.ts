@@ -32,6 +32,10 @@ export function createApp(db: Database) {
     res.json({ status: "ok", app: "Massa de Forno" });
   });
   app.use("/auth", authRoutes(services.users));
+  // Cardápio para os clientes: aberto, sem login, só leitura.
+  app.get("/public/menu", (_req, res) => {
+    res.json(services.products.publicMenu());
+  });
 
   // Daqui para baixo, tudo exige login (header Authorization: Bearer <token>).
   app.use(requireAuth(services.users));

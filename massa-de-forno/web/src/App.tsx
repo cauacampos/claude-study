@@ -9,10 +9,13 @@ import { ADMIN, CASHIER, FLOOR, can, useAuth } from "./auth/AuthContext";
 import type { Role } from "./api/types";
 import { PosPage } from "./pages/pos/PosPage";
 import { CheckoutPage } from "./pages/checkout/CheckoutPage";
+import { CatalogPage } from "./pages/CatalogPage";
 
 export function App() {
   return (
     <Routes>
+      {/* Cardápio aberto aos clientes, sem login. */}
+      <Route path="/" element={<CatalogPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/primeiro-acesso" element={<SetupPage />} />
       <Route
@@ -22,7 +25,7 @@ export function App() {
           </RequireAuth>
         }
       >
-        <Route index element={<DashboardPage />} />
+        <Route path="painel" element={<DashboardPage />} />
         <Route
           path="usuarios"
           element={
@@ -47,7 +50,7 @@ export function App() {
             </RequireRole>
           }
         />
-        {NAV.filter((n) => !["/", "/usuarios", "/pedidos", "/caixa"].includes(n.to)).map((n) => (
+        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa"].includes(n.to)).map((n) => (
           <Route key={n.to} path={n.to.slice(1)} element={<ComingSoonPage title={n.label} />} />
         ))}
       </Route>
@@ -82,5 +85,5 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 /** Tela restrita a alguns perfis: os outros voltam para o painel. */
 function RequireRole({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
   const { user } = useAuth();
-  return can(user, roles) ? children : <Navigate to="/" replace />;
+  return can(user, roles) ? children : <Navigate to="/painel" replace />;
 }

@@ -103,6 +103,20 @@ export interface Product {
   updatedAt: string;
 }
 
+/**
+ * Cardápio aberto ao público (sem login): só o que o cliente precisa ver.
+ * Nada de ficha técnica, custo, margem ou setor da cozinha.
+ */
+export interface PublicMenuItem {
+  id: number;
+  name: string;
+  description: string | null;
+  category: string;
+  kind: "simples" | "combo";
+  priceCents: number;
+  comboGroups: { name: string; chooseQuantity: number; options: { name: string; extraPriceCents: number }[] }[];
+}
+
 type Row = Record<string, any>;
 
 // ---------------------------------------------------------------------------
@@ -123,6 +137,32 @@ export class ProductsService {
       .prepare(`SELECT * FROM products ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY category, name`)
       .all(...params) as Row[];
     return rows.map((r) => this.toProduct(r));
+  }
+
+  /**
+   * Produtos ativos para o cardápio público; no combo, só as opções ainda à venda. Combo com
+   * grupo sem opções suficientes fica de fora (o pedido seria recusado).
+   */
+  publicMenu(): PublicMenuItem[] {
+    const products = this.list();
+    const active = new Set(products.map((p) => p.id));
+    const orderable = (p: Product) =>
+      p.comboGroups.every((g) => g.options.filter((o) => active.has(o.productId)).length >= g.chooseQuantity);
+    return products.filter(orderable).map((p) => ({
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      category: p.category,
+      kind: p.kind,
+      priceCents: p.priceCents,
+      comboGroups: p.comboGroups.map((g) => ({
+        name: g.name,
+        chooseQuantity: g.chooseQuantity,
+        options: g.options
+          .filter((o) => active.has(o.productId))
+          .map((o) => ({ name: o.productName, extraPriceCents: o.extraPriceCents })),
+      })),
+    }));
   }
 
   get(id: number): Product {

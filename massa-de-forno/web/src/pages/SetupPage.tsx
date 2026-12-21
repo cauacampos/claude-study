@@ -30,7 +30,7 @@ export function SetupPage() {
       .catch((e) => setError(e.message));
   }, []);
 
-  if (user) return <Navigate to="/" replace />;
+  if (user) return <Navigate to="/painel" replace />;
 
   const errors = {
     name: name.trim() ? null : "Informe seu nome",
@@ -49,7 +49,7 @@ export function SetupPage() {
       const u = normalizeUsername(username);
       await api("/auth/setup", { method: "POST", body: { name: name.trim(), username: u, password } });
       await login(u, password);
-      navigate("/", { replace: true });
+      navigate("/painel", { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível criar a conta");
       setSending(false);

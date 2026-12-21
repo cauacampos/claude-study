@@ -3,7 +3,8 @@
 API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardápio, mesas e
 contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
-As telas ficam em [`web/`](web/) (React). Já prontas: **primeiro acesso** (cadastro do dono),
+As telas ficam em [`web/`](web/) (React). Já prontas: **cardápio público** (página inicial, sem
+login), **primeiro acesso** (cadastro do dono),
 **login**, **painel**, **pedidos (PDV)**, **caixa** (pagamento) e **usuários** (cadastro da
 equipe); as outras entram
 aos poucos. Veja [Telas](#telas-web).
@@ -61,7 +62,9 @@ npm install
 npm run dev
 ```
 
-Abra `http://localhost:5173` e entre com um usuário do seed (ex.: `dono` / `massa123`).
+Abra `http://localhost:5173`: a página inicial é o **cardápio** para os clientes, sem login. A
+equipe clica em **Área da equipe** e entra com um usuário do seed (ex.: `dono` / `massa123`);
+depois do login vai para o painel (`/painel`).
 O Vite repassa tudo o que começa com `/api` para a API em `http://localhost:3000` (outra
 porta: variável `API_URL`), por isso a API não precisa de CORS.
 
@@ -70,6 +73,11 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
 - **Responsivo**: no computador o painel tem a fila de pedidos à direita; abaixo de 1200 px a
   fila desce para logo depois dos indicadores e o menu vira gaveta (☰); no celular as janelas
   (ex.: novo usuário) sobem de baixo.
+- **Cardápio** (`/`, público): busca (sem diferenciar acento), abas por categoria e os pratos
+  com ícone (sem foto), descrição, preço e, no combo, as opções de cada grupo com o acréscimo.
+  Só para ver: o pedido é feito com o garçom ou no balcão. No topo, **Área da equipe** leva ao
+  login (já logado: **Ir para o painel**); o login tem o link **Ver o cardápio** de volta. Um
+  endereço que não existe cai no cardápio.
 - **Primeiro acesso** (`/primeiro-acesso`): com o banco sem nenhum usuário, o login manda
   para cá para criar a conta do **dono** (nome, usuário, senha e confirmação); depois entra
   direto. Com o sistema já configurado, a tela só avisa e leva ao login.
@@ -121,7 +129,7 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   acesso; **Novo usuário** (nome, usuário, perfil e senha inicial) e editar (nome, perfil, nova
   senha, ativar/desativar). As regras da API aparecem na tela: só o dono cria ou altera outro
   dono, e ninguém muda o próprio perfil nem se desativa. Usuário desativado não entra.
-- **Painel** (atualiza sozinho a cada 15 s):
+- **Painel** (`/painel`, atualiza sozinho a cada 15 s):
   - indicadores: faturamento de hoje com a variação sobre ontem (só dono/gerente; para os
     outros, mesas ocupadas), pedidos em andamento (e quantos estão prontos) e aguardando
     pagamento com o valor a receber (para a cozinha, insumos em falta);
@@ -141,7 +149,8 @@ Comandos em `web/`: `npm run dev`, `npm run build` (gera `dist/`), `npm run prev
 
 ## Login e permissões
 
-Toda rota exige login, menos `GET /health`, `GET|POST /auth/setup` e `POST /auth/login`.
+Toda rota exige login, menos `GET /health`, `GET|POST /auth/setup`, `POST /auth/login` e o
+cardápio público `GET /public/menu`.
 
 1. Entre com usuário e senha e receba um **token** (vale 12 horas, um turno):
 
@@ -282,6 +291,9 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - O sistema calcula o **custo (CMV)** e a **margem** do prato com base no custo dos insumos.
 - Cada produto tem um **setor** de preparo (`cozinha` por padrão; ex.: `bar`, `sobremesas`).
   A comanda é separada por setor.
+- **Cardápio público** (`GET /public/menu`, sem login): os produtos ativos com nome, descrição,
+  categoria, tipo, preço e, no combo, os grupos com as opções ainda à venda (e o acréscimo).
+  Não mostra ficha técnica, custo, margem nem setor.
 
 ### Combos
 - Combo (`kind: "combo"`) tem preço fechado e **grupos de escolha**. Ex.: *Combo Executivo*
@@ -500,6 +512,7 @@ Simplificações a saber:
 | Método | Rota | O que faz |
 |---|---|---|
 | GET | `/health` | verifica se a API está no ar (público) |
+| GET | `/public/menu` | cardápio para os clientes (público, sem custo nem ficha técnica) |
 | GET | `/auth/setup` | `{available}`: se o primeiro acesso ainda está liberado (público) |
 | POST | `/auth/setup` | primeiro acesso: cria o dono (público, só com banco vazio) |
 | POST | `/auth/login` | entrar e receber o token (público) |

@@ -191,3 +191,14 @@ export interface Customer {
   address: string | null;
   addressNotes: string | null;
 }
+
+/** Cardápio aberto ao público (GET /public/menu): sem custo, ficha técnica ou setor. */
+export interface PublicMenuItem {
+  id: number;
+  name: string;
+  description: string | null;
+  category: string;
+  kind: "simples" | "combo";
+  priceCents: number;
+  comboGroups: { name: string; chooseQuantity: number; options: { name: string; extraPriceCents: number }[] }[];
+}

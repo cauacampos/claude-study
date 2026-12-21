@@ -1,17 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
-  CupSoda,
-  IceCreamCone,
   Layers,
-  Package,
   Plus,
-  Salad,
   Search,
   ShoppingCart,
-  Soup,
-  UtensilsCrossed,
-  type LucideIcon,
 } from "lucide-react";
 import { api } from "../../api/client";
 import type { Order, Product, RestaurantTable } from "../../api/types";
@@ -22,21 +15,10 @@ import { addLine, parseMoney, quantityOf, setNotes, setQuantity, lineTotal, type
 import { ComboModal } from "./ComboModal";
 import { emptyForm, OrderPanel, type OrderForm } from "./OrderPanel";
 import { Stepper } from "./Stepper";
+import { categoryIcon, categoryLabel as label } from "../../lib/menu";
 
 const ALL = "__todos";
 
-/** Ícone no lugar da foto do prato, pela categoria. */
-function categoryIcon(category: string, kind: Product["kind"]): LucideIcon {
-  const c = category.toLowerCase();
-  if (kind === "combo" || c.includes("combo")) return Package;
-  if (c.includes("bebida") || c.includes("suco") || c.includes("drink")) return CupSoda;
-  if (c.includes("sobremesa") || c.includes("doce")) return IceCreamCone;
-  if (c.includes("salada") || c.includes("entrada")) return Salad;
-  if (c.includes("massa") || c.includes("lasanha") || c.includes("prato")) return Soup;
-  return UtensilsCrossed;
-}
-
-const label = (category: string) => category.charAt(0).toUpperCase() + category.slice(1);
 
 /** PDV: monta e envia pedidos de mesa, balcão e delivery. */
 export function PosPage() {

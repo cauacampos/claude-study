@@ -1425,14 +1425,16 @@ button {
 }
 
 .cat-tab[aria-selected="true"],
-.cat-tab[aria-checked="true"] {
+.cat-tab[aria-checked="true"],
+.cat-tab[aria-pressed="true"] {
   border-color: var(--primary);
   background: var(--primary);
   color: var(--on-primary);
 }
 
 .cat-tab[aria-selected="true"] .tab__count,
-.cat-tab[aria-checked="true"] .tab__count {
+.cat-tab[aria-checked="true"] .tab__count,
+.cat-tab[aria-pressed="true"] .tab__count {
   background: rgb(255 255 255 / 0.22);
   color: inherit;
 }
@@ -2457,5 +2459,87 @@ button {
 
   .cash-bar__form .field > input {
     width: 100%;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Cardápio público (página inicial, sem login)
+   -------------------------------------------------------------------------- */
+.public__home {
+  color: inherit;
+  text-decoration: none;
+  border-radius: 12px;
+}
+
+.public__content {
+  max-width: 1200px;
+}
+
+.public__hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 8px 0 20px;
+}
+
+.public__hero h1 {
+  font-size: 2rem;
+  letter-spacing: -0.02em;
+}
+
+.public__hero p {
+  max-width: 52ch;
+  margin-top: 6px;
+}
+
+.public__search {
+  flex: 1 1 260px;
+  max-width: 360px;
+  background: var(--surface);
+}
+
+.product--static:hover {
+  border-color: var(--border);
+}
+
+/* No cardápio a descrição aparece inteira (sem botões disputando espaço). */
+.product--static .product__desc {
+  display: block;
+  overflow: visible;
+}
+
+.combo-groups {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+.combo-groups strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.public__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+@media (max-width: 767px) {
+  .public__hero h1 {
+    font-size: 1.625rem;
+  }
+
+  .public__search {
+    max-width: none;
   }
 }

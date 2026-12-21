@@ -30,7 +30,7 @@ export interface NavItem {
 }
 
 export const NAV: NavItem[] = [
-  { to: "/", label: "Painel", icon: LayoutDashboard },
+  { to: "/painel", label: "Painel", icon: LayoutDashboard },
   { to: "/pedidos", label: "Pedidos", icon: ClipboardList, roles: FLOOR },
   { to: "/caixa", label: "Caixa", icon: Banknote, roles: CASHIER },
   { to: "/mesas", label: "Mesas", icon: UtensilsCrossed },
@@ -65,7 +65,7 @@ export function AppLayout() {
         <Logo />
         <nav className={`nav ${menuOpen ? "nav--open" : ""}`} aria-label="Principal">
           {items.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} end={to === "/"} className="nav__link">
+            <NavLink key={to} to={to} end={to === "/painel"} className="nav__link">
               <Icon size={18} aria-hidden />
               <span>{label}</span>
             </NavLink>
