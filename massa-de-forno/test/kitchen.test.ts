@@ -215,13 +215,15 @@ test("comandas: uma por setor, com mesa, número do envio e observações", () =
 
 test("fila da cozinha: por setor, do mais antigo ao mais novo", () => {
   const { s, mesa1, lasanha, cerveja } = setupWithCombo();
-  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: lasanha.id }], send: true });
+  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, notes: "aniversário", items: [{ productId: lasanha.id }], send: true });
   s.orders.create({ type: "balcao", customerName: "Ana", items: [{ productId: lasanha.id }, { productId: cerveja.id }], send: true });
   s.orders.create({ type: "balcao", items: [{ productId: lasanha.id }] }); // não enviado: fora da fila
 
   const cozinha = s.orders.kitchenQueue({ sector: "cozinha" });
   assert.equal(cozinha.length, 2);
   assert.equal(cozinha[0]!.tableNumber, 1);
+  assert.equal(cozinha[0]!.orderNotes, "aniversário");
+  assert.equal(cozinha[0]!.statusSince, cozinha[0]!.sentAt);
   assert.equal(cozinha[1]!.customerName, "Ana");
   assert.equal(s.orders.kitchenQueue({ sector: "bar" }).length, 1);
 
@@ -230,4 +232,13 @@ test("fila da cozinha: por setor, do mais antigo ao mais novo", () => {
   s.orders.advanceItem(a.id, a.items[0]!.id);
   assert.equal(s.orders.kitchenQueue({ sector: "cozinha", includeReady: "false" }).length, 1);
   assert.equal(s.orders.kitchenQueue({ sector: "cozinha" }).length, 2);
+  const ready = s.orders.kitchenQueue({ sector: "cozinha" })[0]!;
+  assert.equal(ready.status, "pronto");
+  assert.ok(ready.statusSince >= ready.sentAt);
+
+  // tela desatualizada: diz de onde espera avançar; se o item já mudou, 409 e nada muda
+  assert.throws(() => s.orders.advanceItem(a.id, a.items[0]!.id, "na_fila"), /já está "pronto"/);
+  assert.equal(s.orders.kitchenQueue({ sector: "cozinha" })[0]!.status, "pronto");
+  s.orders.advanceItem(a.id, a.items[0]!.id, "pronto");
+  assert.equal(s.orders.kitchenQueue({ sector: "cozinha" }).length, 1);
 });

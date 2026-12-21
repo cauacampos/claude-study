@@ -230,3 +230,24 @@ export interface TableQrCode {
   status: "livre" | "ocupada" | "reservada" | "inativa";
   qrToken: string;
 }
+
+export type KitchenItemStatus = "na_fila" | "em_preparo" | "pronto";
+
+/** Item na fila da cozinha (GET /kitchen/queue). */
+export interface KitchenEntry {
+  itemId: number;
+  orderId: number;
+  orderType: OrderType;
+  tableNumber: number | null;
+  customerName: string | null;
+  productName: string;
+  comboName: string | null;
+  quantity: number;
+  notes: string | null;
+  orderNotes: string | null;
+  sector: string;
+  status: KitchenItemStatus;
+  sendBatch: number | null;
+  sentAt: string;
+  statusSince: string;
+}

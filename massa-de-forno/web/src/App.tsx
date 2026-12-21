@@ -12,6 +12,7 @@ import { CheckoutPage } from "./pages/checkout/CheckoutPage";
 import { CatalogPage } from "./pages/CatalogPage";
 import { TableOrderPage } from "./pages/TableOrderPage";
 import { TableQrPage } from "./pages/TableQrPage";
+import { KitchenPage } from "./pages/kitchen/KitchenPage";
 
 export function App() {
   return (
@@ -48,6 +49,8 @@ export function App() {
         />
         {/* Por enquanto a tela de Mesas é só a dos QR codes (dono/gerente). */}
         <Route path="mesas" element={<MesasPage />} />
+        {/* Cozinha: todos veem (o garçom acompanha os prontos); a fila é a mesma da API. */}
+        <Route path="cozinha" element={<KitchenPage />} />
         <Route
           path="caixa"
           element={
@@ -56,7 +59,7 @@ export function App() {
             </RequireRole>
           }
         />
-        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa", "/mesas"].includes(n.to)).map((n) => (
+        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa", "/mesas", "/cozinha"].includes(n.to)).map((n) => (
           <Route key={n.to} path={n.to.slice(1)} element={<ComingSoonPage title={n.label} />} />
         ))}
       </Route>

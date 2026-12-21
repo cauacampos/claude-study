@@ -300,10 +300,14 @@ export interface KitchenEntry {
   comboName: string | null;
   quantity: number;
   notes: string | null;
+  /** Observação do pedido inteiro (ex.: "trazer as bebidas primeiro"). */
+  orderNotes: string | null;
   sector: string;
   status: ItemStatus;
   sendBatch: number | null;
   sentAt: string;
+  /** Quando entrou no status atual (para o cronômetro da tela). */
+  statusSince: string;
   /** Minutos desde que foi enviado e desde que entrou no status atual. */
   minutesSinceSent: number;
   minutesInStatus: number;
@@ -494,8 +498,12 @@ export class OrdersService {
     });
   }
 
-  /** Avança UM item da cozinha (na_fila -> em_preparo -> pronto -> entregue). */
-  advanceItem(orderId: number, itemId: number): Order {
+  /**
+   * Avança UM item da cozinha (na_fila -> em_preparo -> pronto -> entregue). Com `from`, só
+   * avança se o item ainda estiver nesse status: uma tela desatualizada (outro aparelho já
+   * mexeu) recebe 409 em vez de pular uma etapa.
+   */
+  advanceItem(orderId: number, itemId: number, from?: ItemStatus): Order {
     return transaction(this.db, () => {
       this.assertNotCanceled(orderId);
       const item = this.getItemRow(orderId, itemId);
@@ -504,6 +512,9 @@ export class OrdersService {
       }
       const status = item.status as ItemStatus;
       if (status === "pendente") throw new ConflictError("Item ainda não foi enviado à cozinha (POST /orders/:id/send)");
+      if (from && status !== from) {
+        throw new ConflictError(`Item ${itemId} já está "${status}" (outro aparelho mexeu nele)`);
+      }
       const next = NEXT_ITEM_STATUS[status];
       if (!next) throw new ConflictError(`Item ${itemId} está "${status}" e não tem próximo passo`);
       this.setItemStatus(itemId, next);
@@ -824,7 +835,7 @@ export class OrdersService {
     const rows = this.db
       .prepare(
         `SELECT oi.*, p.name AS product_name, p.sector, o.type AS order_type, o.customer_name,
-                t.number AS table_number, cp.name AS combo_name
+                o.notes AS order_notes, t.number AS table_number, cp.name AS combo_name
          FROM order_items oi
          JOIN orders o ON o.id = oi.order_id
          JOIN products p ON p.id = oi.product_id
@@ -849,10 +860,12 @@ export class OrdersService {
         comboName: r.combo_name ?? null,
         quantity: r.quantity,
         notes: r.notes,
+        orderNotes: r.order_notes ?? null,
         sector: r.sector,
         status: r.status,
         sendBatch: r.send_batch,
         sentAt: r.sent_at,
+        statusSince,
         minutesSinceSent: minutesBetween(r.sent_at),
         minutesInStatus: minutesBetween(statusSince),
       };

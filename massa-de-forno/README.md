@@ -4,7 +4,7 @@ API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardáp
 contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
 As telas ficam em [`web/`](web/) (React). Já prontas: **cardápio público** (página inicial, sem
-login), **pedido pelo QR code da mesa**, **QR codes das mesas**, **primeiro acesso** (cadastro do dono),
+login), **cozinha** (comandas em tempo real), **pedido pelo QR code da mesa**, **QR codes das mesas**, **primeiro acesso** (cadastro do dono),
 **login**, **painel**, **pedidos (PDV)**, **caixa** (pagamento) e **usuários** (cadastro da
 equipe); as outras entram
 aos poucos. Veja [Telas](#telas-web).
@@ -91,6 +91,22 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   estiver aberto em `localhost`, a tela avisa que esse endereço não abre no celular do
   cliente: abra pelo endereço da rede ou do site antes de imprimir. Os outros perfis ainda
   veem "Esta tela ainda vai ser feita".
+- **Cozinha** (`/cozinha`, todos os perfis): as comandas enviadas, cada uma com mesa ou
+  balcão/delivery e cliente, número do pedido (e do envio, quando é o 2º, 3º...), observação
+  do pedido em destaque, itens com quantidade, "do Combo X" nas escolhas de combo e a
+  observação de cada item. Três colunas: **Na fila**, **Em preparo** e **Prontos** (esperando
+  o garçom). Botão grande por comanda (**Começar** → **Pronto** → **Entregue**); se os itens
+  de uma comanda estão na fila e em preparo, cada item ganha seu botão e a comanda fica na
+  coluna do mais atrasado; o que já ficou pronto vai para **Prontos** num cartão "parte do
+  pedido" (ex.: a bebida do bar sai antes da lasanha). Se o botão da comanda falha em algum
+  item, os outros avançam e a tela diz quais não foram. Cronômetro por comanda: laranja a partir de 10 min do envio e
+  vermelho a partir de 20 (nos prontos, 5 e 10 min esperando o garçom). Filtro por setor
+  (cozinha, bar...), guardado no aparelho. **Ligar som**: um "plim" a cada comanda nova (o
+  navegador exige um toque na tela antes de tocar; enquanto não houver, o botão mostra
+  "Toque para ativar o som"). Atualiza a cada 5 s; se a rede cair,
+  avisa e continua mostrando a última fila. Se outro aparelho já tinha mexido no item, a tela
+  avisa e se atualiza em vez de pular uma etapa. No celular e no tablet em pé, as colunas
+  viram abas com a contagem.
 - **Primeiro acesso** (`/primeiro-acesso`): com o banco sem nenhum usuário, o login manda
   para cá para criar a conta do **dono** (nome, usuário, senha e confirmação); depois entra
   direto. Com o sistema já configurado, a tela só avisa e leva ao login.
@@ -437,7 +453,10 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   80 mm), com mesa/balcão/delivery, número do envio, horário local, garçom, itens, combo e
   observações. Reimpressão: `GET /orders/:id/tickets?batch=1&format=text`.
 - A cozinha vê a fila em `GET /kitchen/queue?sector=cozinha` (do mais antigo ao mais novo, com
-  minutos de espera) e avança cada item com `POST /orders/:id/items/:itemId/advance`.
+  minutos de espera, observação do pedido e `statusSince`, a hora em que o item entrou na
+  etapa atual) e avança cada item com `POST /orders/:id/items/:itemId/advance`. Mande
+  `{"from": "na_fila"}` (o status que a tela mostra): se o item já tinha mudado em outro
+  aparelho, a resposta é 409 e nada muda, em vez de pular uma etapa.
   `POST /orders/:id/deliver` entrega de uma vez tudo o que está pronto.
 - O **status do pedido é calculado a partir dos itens**: `aberto` (tem item pendente),
   `em_preparo` (algo na fila ou em preparo), `pronto` (tudo pronto ou entregue), `entregue`

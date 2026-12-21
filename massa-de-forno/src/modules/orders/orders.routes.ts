@@ -5,6 +5,9 @@ import { idParam } from "../../shared/validation.js";
 import { ADMIN, CASHIER, EVERYONE, FLOOR, KITCHEN } from "../../shared/auth.js";
 import { allow, assertCanDiscount, currentUser } from "../../http/auth.js";
 
+/** `from`: status que a tela viu; se o item já mudou, 409 (não pula etapa). */
+const advanceItemSchema = z.object({ from: z.enum(["na_fila", "em_preparo", "pronto"]).optional() });
+
 export function ordersRoutes(service: OrdersService): Router {
   const r = Router();
   // GET /orders?status=ativos&type=delivery&date=2026-12-21
@@ -33,7 +36,8 @@ export function ordersRoutes(service: OrdersService): Router {
   });
   // Cozinha avança um item: na_fila -> em_preparo -> pronto -> entregue
   r.post("/:id/items/:itemId/advance", allow(EVERYONE), (req, res) => {
-    res.json(service.advanceItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId)));
+    const { from } = advanceItemSchema.parse(req.body ?? {});
+    res.json(service.advanceItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId), from));
   });
   // Envia os itens pendentes para a cozinha e devolve as comandas por setor
   r.post("/:id/send", allow(FLOOR), (req, res) => {
