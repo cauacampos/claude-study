@@ -13,5 +13,8 @@ API de gestão de restaurante — Node 22 + TypeScript (tsx), Express 5, Zod, `n
   `<modulo>.routes.ts` só traduz HTTP ↔ serviço. Serviços são ligados em `src/services.ts`.
 - Operações com várias escritas usam `transaction()` de `src/db/connection.ts`.
 - Toda mudança de estoque passa por movimentação (`ingredient_movements`).
+- Mesa: pedidos ficam na conta da mesa (`table_bills`, módulo `bills`). Pedido entregue não
+  libera a mesa; só pagar a conta (`BillsService.close`) libera. Balcão/delivery são pagos
+  pedido a pedido (`OrdersService.close`).
 - Ao mudar uma regra, atualize o teste em `test/` e a seção correspondente do README.
 - Sem interface visual por enquanto (o usuário vai planejar o fluxo de telas).

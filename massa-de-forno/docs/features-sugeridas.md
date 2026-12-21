@@ -8,8 +8,11 @@ Organizadas por área, com uma prioridade sugerida (⭐ = mais importante para c
   por item, a cozinha vê exatamente o que preparar e o garçom sabe o que já saiu.
 - ⭐ **Impressão de comanda na cozinha** (por setor: cozinha, bar, sobremesas).
 - **Reservas** — data, hora, nº de pessoas e contato; a mesa fica `reservada` no horário.
-- **Juntar e transferir mesas** — mover um pedido da mesa 3 para a 5, ou unir as duas.
+- **Juntar e transferir mesas** — mover a conta da mesa 3 para a 5, ou unir as contas das duas.
 - **Dividir a conta** — por pessoa ou por itens (hoje dá para dividir só pelas formas de pagamento).
+- **Pagamento parcial da conta da mesa** — um cliente paga sua parte e vai embora antes dos outros.
+- **Pedir a conta / pré-conta** — imprimir o extrato da conta da mesa antes do pagamento.
+- **Nº de pessoas na mesa** — para calcular ticket médio por pessoa.
 - **Comanda individual** — cada cliente com sua comanda dentro da mesma mesa.
 - **Adicionais e variações** — "borda recheada", "porção extra de queijo", tamanhos (P/M/G).
 - **Tempo de preparo** — medir quanto tempo cada pedido ficou em cada status.

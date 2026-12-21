@@ -12,12 +12,14 @@ export const summaryFiltersSchema = z.object({
 export interface Summary {
   period: { from: string; to: string };
   sales: {
-    closedOrders: number;
+    /** Vendas pagas: contas de mesa + pedidos de balcão/delivery. */
+    closedSales: number;
     canceledOrders: number;
     revenueCents: number;
+    /** Faturamento / vendas (na mesa, é o valor médio por conta). */
     averageTicketCents: number;
     byPaymentMethod: Record<string, number>;
-    byOrderType: Record<string, { orders: number; revenueCents: number }>;
+    byChannel: Record<string, { sales: number; revenueCents: number }>;
   };
   finance: {
     receivablesPendingCents: number;
@@ -46,41 +48,49 @@ export class ReportsService {
     if (to < from) throw new AppError('"to" não pode ser anterior a "from"');
     const now = today();
 
-    const closedIds = (
-      this.db
-        .prepare(
-          `SELECT id, type FROM orders WHERE status = 'fechado' AND substr(closed_at, 1, 10) BETWEEN ? AND ?`,
-        )
-        .all(from, to) as Row[]
-    );
+    // Uma "venda" é uma conta de mesa paga ou um pedido de balcão/delivery pago.
+    const paidBills = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM table_bills WHERE status = 'paga' AND substr(closed_at, 1, 10) BETWEEN ? AND ?`)
+      .get(from, to) as Row;
+    const paidOrders = this.db
+      .prepare(
+        `SELECT type, COUNT(*) AS n FROM orders
+         WHERE status = 'fechado' AND type != 'mesa' AND substr(closed_at, 1, 10) BETWEEN ? AND ?
+         GROUP BY type`,
+      )
+      .all(from, to) as Row[];
     const canceled = this.db
       .prepare(
         `SELECT COUNT(*) AS n FROM orders WHERE status = 'cancelado' AND substr(closed_at, 1, 10) BETWEEN ? AND ?`,
       )
       .get(from, to) as Row;
 
-    // Faturamento = soma dos pagamentos (contas a receber) gerados pelos pedidos fechados no período.
+    // Faturamento = pagamentos (contas a receber) das vendas fechadas no período.
     const payments = this.db
       .prepare(
-        `SELECT r.payment_method, r.amount_cents, o.type
-         FROM receivables r JOIN orders o ON o.id = r.order_id
-         WHERE o.status = 'fechado' AND substr(o.closed_at, 1, 10) BETWEEN ? AND ? AND r.status != 'cancelada'`,
+        `SELECT r.payment_method, r.amount_cents, CASE WHEN r.bill_id IS NOT NULL THEN 'mesa' ELSE o.type END AS channel
+         FROM receivables r
+         LEFT JOIN orders o ON o.id = r.order_id
+         LEFT JOIN table_bills b ON b.id = r.bill_id
+         WHERE r.status != 'cancelada' AND (
+           (o.status = 'fechado' AND substr(o.closed_at, 1, 10) BETWEEN ? AND ?) OR
+           (b.status = 'paga'    AND substr(b.closed_at, 1, 10) BETWEEN ? AND ?)
+         )`,
       )
-      .all(from, to) as Row[];
+      .all(from, to, from, to) as Row[];
 
     const byPaymentMethod: Record<string, number> = {};
-    const byOrderType: Record<string, { orders: number; revenueCents: number }> = {};
+    const byChannel: Record<string, { sales: number; revenueCents: number }> = {};
+    const channel = (name: string) => (byChannel[name] ??= { sales: 0, revenueCents: 0 });
     let revenueCents = 0;
     for (const p of payments) {
       revenueCents += p.amount_cents;
       byPaymentMethod[p.payment_method] = (byPaymentMethod[p.payment_method] ?? 0) + p.amount_cents;
-      byOrderType[p.type] ??= { orders: 0, revenueCents: 0 };
-      byOrderType[p.type]!.revenueCents += p.amount_cents;
+      channel(p.channel).revenueCents += p.amount_cents;
     }
-    for (const o of closedIds) {
-      byOrderType[o.type] ??= { orders: 0, revenueCents: 0 };
-      byOrderType[o.type]!.orders += 1;
-    }
+    if (paidBills.n) channel("mesa").sales = paidBills.n;
+    for (const o of paidOrders) channel(o.type).sales = o.n;
+    const closedSales = paidBills.n + paidOrders.reduce((sum, o) => sum + o.n, 0);
 
     const sum = (sql: string, ...params: string[]): number =>
       ((this.db.prepare(sql).get(...params) as Row).total as number | null) ?? 0;
@@ -88,12 +98,12 @@ export class ReportsService {
     return {
       period: { from, to },
       sales: {
-        closedOrders: closedIds.length,
+        closedSales,
         canceledOrders: canceled.n,
         revenueCents,
-        averageTicketCents: closedIds.length ? Math.round(revenueCents / closedIds.length) : 0,
+        averageTicketCents: closedSales ? Math.round(revenueCents / closedSales) : 0,
         byPaymentMethod,
-        byOrderType,
+        byChannel,
       },
       finance: {
         receivablesPendingCents: sum("SELECT SUM(amount_cents) AS total FROM receivables WHERE status = 'pendente'"),

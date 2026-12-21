@@ -71,6 +71,21 @@ CREATE TABLE IF NOT EXISTS tables (
   updated_at  TEXT    NOT NULL
 );
 
+-- Conta da mesa: agrupa todos os pedidos feitos na mesa, do momento em que os
+-- clientes sentam até pagarem. A mesa só é liberada quando a conta é paga.
+CREATE TABLE IF NOT EXISTS table_bills (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  table_id             INTEGER NOT NULL REFERENCES tables(id),
+  status               TEXT    NOT NULL DEFAULT 'aberta'
+                       CHECK (status IN ('aberta','paga','cancelada')),
+  customer_name        TEXT,
+  service_fee_percent  REAL    NOT NULL DEFAULT 10, -- taxa de serviço (10% do garçom)
+  discount_cents       INTEGER NOT NULL DEFAULT 0,
+  notes                TEXT,
+  opened_at            TEXT    NOT NULL,
+  closed_at            TEXT
+);
+
 -- ---------------------------------------------------------------------------
 -- PEDIDOS
 -- ---------------------------------------------------------------------------
@@ -80,12 +95,13 @@ CREATE TABLE IF NOT EXISTS orders (
   status               TEXT    NOT NULL DEFAULT 'aberto'
                        CHECK (status IN ('aberto','em_preparo','pronto','entregue','fechado','cancelado')),
   table_id             INTEGER REFERENCES tables(id),
+  bill_id              INTEGER REFERENCES table_bills(id), -- conta da mesa (só pedidos de mesa)
   customer_name        TEXT,
   customer_phone       TEXT,
   -- Delivery: apenas registrado. A logística de entrega é feita fora do sistema.
   delivery_address     TEXT,
   delivery_fee_cents   INTEGER NOT NULL DEFAULT 0,
-  service_fee_percent  REAL    NOT NULL DEFAULT 0, -- taxa de serviço (ex.: 10% em mesa)
+  service_fee_percent  REAL    NOT NULL DEFAULT 0, -- na mesa, a taxa de serviço fica na conta (table_bills)
   discount_cents       INTEGER NOT NULL DEFAULT 0,
   notes                TEXT,
   cancel_reason        TEXT,
@@ -126,7 +142,8 @@ CREATE TABLE IF NOT EXISTS payables (
 CREATE TABLE IF NOT EXISTS receivables (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
   description     TEXT    NOT NULL,
-  order_id        INTEGER REFERENCES orders(id),
+  order_id        INTEGER REFERENCES orders(id),      -- pagamento de pedido de balcão/delivery
+  bill_id         INTEGER REFERENCES table_bills(id), -- pagamento de conta de mesa
   payment_method  TEXT    NOT NULL
                   CHECK (payment_method IN ('dinheiro','pix','cartao_debito','cartao_credito','fiado','outros')),
   amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
@@ -140,6 +157,8 @@ CREATE TABLE IF NOT EXISTS receivables (
 );
 
 CREATE INDEX IF NOT EXISTS idx_orders_status       ON orders(status);
+CREATE INDEX IF NOT EXISTS idx_orders_bill         ON orders(bill_id);
+CREATE INDEX IF NOT EXISTS idx_bills_table         ON table_bills(table_id, status);
 CREATE INDEX IF NOT EXISTS idx_order_items_order   ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_movements_ingredient ON ingredient_movements(ingredient_id);
 CREATE INDEX IF NOT EXISTS idx_payables_due        ON payables(status, due_date);

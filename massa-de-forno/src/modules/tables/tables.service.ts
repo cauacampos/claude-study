@@ -17,8 +17,9 @@ export const updateTableSchema = z.object({
 });
 
 /**
- * Status que podem ser definidos manualmente. "ocupada" é controlado pelos
- * pedidos: a mesa fica ocupada ao abrir um pedido e livre ao fechá-lo.
+ * Status que podem ser definidos manualmente. "ocupada" é controlado pela
+ * conta da mesa: a mesa fica ocupada quando a conta abre e só volta a ficar
+ * livre quando a conta é paga (ou cancelada).
  */
 export const setStatusSchema = z.object({
   status: z.enum(["livre", "reservada", "inativa"]),
@@ -29,7 +30,8 @@ export interface RestaurantTable {
   number: number;
   seats: number;
   status: TableStatus;
-  openOrderId: number | null;
+  /** Conta aberta na mesa (null se a mesa não está em atendimento). */
+  openBillId: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -75,36 +77,48 @@ export class TablesService {
   setStatus(id: number, input: z.input<typeof setStatusSchema>): RestaurantTable {
     const { status } = setStatusSchema.parse(input);
     const table = this.get(id);
-    if (table.openOrderId) {
+    if (table.openBillId) {
       throw new ConflictError(
-        `Mesa ${table.number} tem o pedido #${table.openOrderId} em aberto; feche ou cancele o pedido antes`,
+        `Mesa ${table.number} tem a conta #${table.openBillId} em aberto; ela só é liberada quando a conta for paga`,
       );
     }
     this.writeStatus(id, status);
     return this.get(id);
   }
 
-  /** Uso interno (pedidos): marca a mesa como ocupada/livre. */
+  /** Uso interno (contas): marca a mesa como ocupada/livre. */
   writeStatus(id: number, status: TableStatus): void {
     this.db.prepare("UPDATE tables SET status = ?, updated_at = ? WHERE id = ?").run(status, nowIso(), id);
   }
 
-  /** Garante que a mesa pode receber um novo pedido. */
-  assertAvailableForOrder(id: number): RestaurantTable {
+  /**
+   * Abre uma conta na mesa (clientes sentaram) e marca a mesa como ocupada.
+   * Mesa reservada pode ser aberta: significa que o cliente da reserva chegou.
+   */
+  openBill(id: number, data: { customerName?: string; notes?: string } = {}): number {
     const table = this.get(id);
     if (table.status === "inativa") throw new AppError(`Mesa ${table.number} está inativa`);
-    if (table.openOrderId) {
-      throw new ConflictError(`Mesa ${table.number} já tem o pedido #${table.openOrderId} em aberto`);
+    if (table.openBillId) {
+      throw new ConflictError(`Mesa ${table.number} já tem a conta #${table.openBillId} aberta`);
     }
-    return table;
+    const { lastInsertRowid } = this.db
+      .prepare("INSERT INTO table_bills (table_id, customer_name, notes, opened_at) VALUES (?, ?, ?, ?)")
+      .run(id, data.customerName ?? null, data.notes ?? null, nowIso());
+    this.writeStatus(id, "ocupada");
+    return Number(lastInsertRowid);
+  }
+
+  /** Conta aberta da mesa; abre uma nova se ainda não houver (primeiro pedido). */
+  ensureOpenBill(id: number): number {
+    return this.get(id).openBillId ?? this.openBill(id);
   }
 
   private baseSelect(): string {
     return `SELECT t.*, (
-              SELECT o.id FROM orders o
-              WHERE o.table_id = t.id AND o.status NOT IN ('fechado','cancelado')
-              ORDER BY o.id DESC LIMIT 1
-            ) AS open_order_id
+              SELECT b.id FROM table_bills b
+              WHERE b.table_id = t.id AND b.status = 'aberta'
+              ORDER BY b.id DESC LIMIT 1
+            ) AS open_bill_id
             FROM tables t`;
   }
 
@@ -120,7 +134,7 @@ function toTable(r: Row): RestaurantTable {
     number: r.number,
     seats: r.seats,
     status: r.status,
-    openOrderId: r.open_order_id ?? null,
+    openBillId: r.open_bill_id ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

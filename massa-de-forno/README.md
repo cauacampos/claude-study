@@ -1,7 +1,7 @@
 # Massa de Forno — Sistema de gestão do restaurante
 
-API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardápio, mesas,
-pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
+API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardápio, mesas e
+contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
 > Fase atual: **só código**, sem interface visual. A interface e o fluxo de telas serão
 > planejados depois.
@@ -53,6 +53,7 @@ src/
     ingredients/       # insumos e movimentações de estoque
     products/          # cardápio e ficha técnica
     tables/            # mesas
+    bills/             # conta da mesa (junta os pedidos da mesa até o pagamento)
     orders/            # pedidos (o "coração" do sistema)
     payables/          # contas a pagar
     receivables/       # contas a receber
@@ -84,26 +85,43 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - Cada produto tem uma **ficha técnica** (quanto de cada insumo ele usa).
 - O sistema calcula o **custo (CMV)** e a **margem** do prato com base no custo dos insumos.
 
-### Mesas
-- Status: `livre`, `ocupada`, `reservada`, `inativa`.
-- `ocupada` é automático: abrir pedido ocupa, fechar/cancelar libera.
-- Uma mesa só pode ter **um pedido aberto** por vez.
+### Mesas e conta da mesa
+- Status da mesa: `livre`, `ocupada`, `reservada`, `inativa`.
+- Quando os clientes sentam, a mesa ganha uma **conta** (`bill`). Ela abre sozinha no primeiro
+  pedido, ou antes, com `POST /tables/:id/open`. A mesa fica `ocupada`.
+- **Todos os pedidos feitos na mesa entram na mesma conta.** O cliente pode pedir quantas
+  vezes quiser: o prato principal, depois bebida, depois sobremesa.
+- Um pedido **entregue** está concluído, mas **a mesa continua ocupada**: o cliente ainda
+  está sentado.
+- Pedido de mesa **não é pago sozinho**. Quem é paga é a conta (`POST /bills/:id/close`):
+  - total = soma de todos os pedidos (cancelados não contam) + taxa de serviço (padrão 10%,
+    pode ser mudada ou retirada na conta) − desconto;
+  - só pode ser paga quando todos os pedidos estiverem entregues ou cancelados;
+  - ao pagar, os pedidos viram `fechado`, são geradas as contas a receber e **só então a mesa
+    fica livre**.
+- Se todos os pedidos foram cancelados, a conta é fechada sem pagamento (fica `cancelada`) e
+  a mesa é liberada.
+- Mesa com conta aberta não pode ser marcada manualmente como livre/reservada/inativa.
 
 ### Pedidos
-- Tipos: `mesa` (taxa de serviço padrão 10%), `balcao` e `delivery`.
+- Tipos: `mesa` (pago pela conta da mesa), `balcao` e `delivery` (pagos pedido a pedido).
 - **Delivery só é registrado** (endereço, telefone, taxa de entrega). Chamar entregador é
   feito **fora** do sistema.
-- Fluxo: `aberto → em_preparo → pronto → entregue`, depois `fechado` (pago) ou `cancelado`.
+- Fluxo: `aberto → em_preparo → pronto → entregue` (concluído), depois `fechado` (pago) ou
+  `cancelado`.
 - O estoque é baixado quando o pedido vai para a cozinha (`em_preparo`). Item adicionado
   depois disso já é baixado na hora e o pedido volta para `em_preparo`.
 - Item que já foi para a cozinha não pode ser removido (use desconto).
 - O preço do item é "congelado" no momento do pedido.
-- **Fechar** exige que a soma dos pagamentos seja exatamente o total. Aceita vários
-  pagamentos (dividir entre Pix e cartão, por exemplo).
-- Cancelar exige motivo e não devolve ao estoque o que já foi preparado.
+- **Fechar** (balcão/delivery: `POST /orders/:id/close`; mesa: `POST /bills/:id/close`) exige
+  que a soma dos pagamentos seja exatamente o total. Aceita vários pagamentos (dividir entre
+  Pix e cartão, por exemplo).
+- Cancelar exige motivo e não devolve ao estoque o que já foi preparado. Na mesa, cancelar um
+  pedido não libera a mesa.
 
 ### Contas a receber
-- Geradas automaticamente ao fechar um pedido, uma por forma de pagamento:
+- Geradas automaticamente ao pagar uma conta de mesa ou um pedido de balcão/delivery, uma por
+  forma de pagamento:
   - `dinheiro` / `pix` → já nasce **recebida**
   - `cartao_debito` → pendente, previsão D+1
   - `cartao_credito` → pendente, previsão D+30
@@ -127,37 +145,61 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 | PUT | `/products/:id/recipe` | substituir ficha técnica |
 | GET/POST | `/tables` | listar (`?status=livre`) / criar mesa |
 | GET/PATCH | `/tables/:id` | ver / editar |
-| POST | `/tables/:id/status` | marcar `livre`, `reservada` ou `inativa` |
+| POST | `/tables/:id/status` | marcar `livre`, `reservada` ou `inativa` (sem conta aberta) |
+| POST | `/tables/:id/open` | clientes sentaram: abre a conta da mesa |
+| GET | `/tables/:id/bill` | conta aberta da mesa, com pedidos e total |
+| GET | `/bills` | listar contas (`?status=aberta&tableId=1&date=`) |
+| GET/PATCH | `/bills/:id` | ver / editar (cliente, taxa de serviço, desconto) |
+| POST | `/bills/:id/close` | **pagar a conta e liberar a mesa** |
 | GET/POST | `/orders` | listar (`?status=ativos&type=delivery&date=2026-12-21`) / abrir pedido |
-| GET/PATCH | `/orders/:id` | ver / editar dados (cliente, desconto, taxa...) |
+| GET/PATCH | `/orders/:id` | ver / editar dados (cliente; desconto e taxa só em balcão/delivery) |
 | POST | `/orders/:id/items` | adicionar item |
 | DELETE | `/orders/:id/items/:itemId` | remover item (só antes da cozinha) |
 | POST | `/orders/:id/advance` | avançar status |
-| POST | `/orders/:id/close` | fechar com pagamentos |
+| POST | `/orders/:id/close` | pagar pedido de balcão/delivery |
 | POST | `/orders/:id/cancel` | cancelar com motivo |
 | GET/POST | `/payables` | listar (`?status=vencida&category=...&from=&to=`) / criar |
 | GET/PATCH | `/payables/:id` | ver / editar (só pendentes) |
 | POST | `/payables/:id/pay` · `/cancel` | pagar / cancelar |
 | GET/POST | `/receivables` | listar / lançar manualmente |
 | POST | `/receivables/:id/receive` · `/cancel` | dar baixa / cancelar |
-| GET | `/reports/summary?from=&to=` | vendas, financeiro e estoque baixo do período |
+| GET | `/reports/summary?from=&to=` | vendas (conta de mesa paga = 1 venda), financeiro e estoque baixo |
 
 Erros voltam como `{ "error": "mensagem" }` com status 400 (dados inválidos, com `issues`),
 404 (não encontrado), 409 (conflito de estado, ex.: pagar conta já paga) ou 500.
 
 ### Exemplo: um atendimento na mesa 1
 
+Primeiro pedido: 2 lasanhas. A conta da mesa abre sozinha.
+
 ```bash
 curl -X POST localhost:3000/orders -H 'content-type: application/json' \
-  -d '{"type":"mesa","tableId":1,"items":[{"productId":1,"quantity":2},{"productId":4}]}'
+  -d '{"type":"mesa","tableId":1,"items":[{"productId":1,"quantity":2}]}'
 ```
+
+Cozinha: em preparo → pronto → entregue (rode 3 vezes). A mesa continua ocupada.
 
 ```bash
 curl -X POST localhost:3000/orders/1/advance
 ```
 
+Os clientes pedem um refrigerante: o pedido 2 entra na mesma conta. Avance-o até entregue também.
+
 ```bash
-curl -X POST localhost:3000/orders/1/close -H 'content-type: application/json' \
+curl -X POST localhost:3000/orders -H 'content-type: application/json' \
+  -d '{"type":"mesa","tableId":1,"items":[{"productId":4}]}'
+```
+
+Ver a conta da mesa, com os dois pedidos e o total:
+
+```bash
+curl localhost:3000/tables/1/bill
+```
+
+Pagar a conta (2 × 48,90 + 7,00 + 10% = R$ 115,28). Só aqui a mesa fica livre:
+
+```bash
+curl -X POST localhost:3000/bills/1/close -H 'content-type: application/json' \
   -d '{"payments":[{"method":"pix","amountCents":11528}]}'
 ```
 
@@ -172,7 +214,18 @@ curl -X POST localhost:3000/orders -H 'content-type: application/json' \
   -d '{"type":"delivery","customerName":"Ana","customerPhone":"11999990000","deliveryAddress":"Rua das Flores, 10","deliveryFeeCents":800,"items":[{"productId":2}]}'
 ```
 
+O delivery é pago no próprio pedido (use o `id` devolvido na criação; seguindo os exemplos
+acima em um banco recém-criado, é o pedido 3). R$ 45,90 + R$ 8,00 de entrega:
+
+```bash
+curl -X POST localhost:3000/orders/3/close -H 'content-type: application/json' \
+  -d '{"payments":[{"method":"dinheiro","amountCents":5390}]}'
+```
+
 ## Próximos passos
 
 Veja [`docs/features-sugeridas.md`](docs/features-sugeridas.md) para ideias de funcionalidades
 que costumam existir em sistemas de restaurante e ainda não estão aqui.
+
+> Se você já tinha um banco criado antes da conta da mesa existir, rode `npm run seed` de novo:
+> ele recria o banco com a estrutura nova (os dados de exemplo são refeitos).

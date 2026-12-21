@@ -6,6 +6,7 @@ import { AppError } from "./shared/errors.js";
 import { ingredientsRoutes } from "./modules/ingredients/ingredients.routes.js";
 import { productsRoutes } from "./modules/products/products.routes.js";
 import { tablesRoutes } from "./modules/tables/tables.routes.js";
+import { billsRoutes } from "./modules/bills/bills.routes.js";
 import { ordersRoutes } from "./modules/orders/orders.routes.js";
 import { payablesRoutes } from "./modules/payables/payables.routes.js";
 import { receivablesRoutes } from "./modules/receivables/receivables.routes.js";
@@ -22,8 +23,9 @@ export function createApp(db: Database) {
   });
   app.use("/ingredients", ingredientsRoutes(services.ingredients));
   app.use("/products", productsRoutes(services.products));
-  app.use("/tables", tablesRoutes(services.tables));
+  app.use("/tables", tablesRoutes(services.tables, services.bills));
   app.use("/orders", ordersRoutes(services.orders));
+  app.use("/bills", billsRoutes(services.bills));
   app.use("/payables", payablesRoutes(services.payables));
   app.use("/receivables", receivablesRoutes(services.receivables));
   app.use("/reports", reportsRoutes(services.reports));

@@ -2,11 +2,16 @@ import { z } from "zod";
 import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { nowIso } from "../../shared/dates.js";
-import { cents, dateOnly, positiveCents } from "../../shared/validation.js";
+import { cents, dateOnly } from "../../shared/validation.js";
 import type { IngredientsService } from "../ingredients/ingredients.service.js";
 import type { ProductsService } from "../products/products.service.js";
 import type { TablesService } from "../tables/tables.service.js";
-import { PAYMENT_METHODS, type ReceivablesService, type Receivable } from "../receivables/receivables.service.js";
+import {
+  assertPaymentsMatch,
+  paymentsSchema,
+  type ReceivablesService,
+  type Receivable,
+} from "../receivables/receivables.service.js";
 
 // ---------------------------------------------------------------------------
 // Regras de status
@@ -19,9 +24,16 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 /**
  * Fluxo da cozinha/atendimento:
  *   aberto -> em_preparo -> pronto -> entregue
- * "fechado" (pago) e "cancelado" têm endpoints próprios: /close e /cancel.
- * Para delivery, "entregue" significa que o pedido saiu/chegou ao cliente —
- * a entrega em si é feita por fora do sistema (motoboy próprio, app parceiro...).
+ * "entregue" = pedido concluído (chegou à mesa/cliente).
+ * "fechado" = pago. "cancelado" tem endpoint próprio: /cancel.
+ *
+ * Como cada tipo é pago:
+ * - mesa: o pedido NÃO é pago sozinho. Ele fica na conta da mesa (bills), que
+ *   junta todos os pedidos; ao pagar a conta, os pedidos viram "fechado" e a
+ *   mesa é liberada. O cliente pode continuar pedindo enquanto a conta está aberta.
+ * - balcão e delivery: cada pedido é pago com /close.
+ * Para delivery, "entregue" significa que o pedido chegou ao cliente — a
+ * entrega em si é feita por fora do sistema (motoboy próprio, app parceiro...).
  */
 const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
   aberto: "em_preparo",
@@ -31,8 +43,6 @@ const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
 
 const FINAL_STATUSES: OrderStatus[] = ["fechado", "cancelado"];
 
-/** Taxa de serviço padrão por tipo de pedido (10% do garçom só na mesa). */
-const DEFAULT_SERVICE_FEE: Record<OrderType, number> = { mesa: 10, balcao: 0, delivery: 0 };
 
 // ---------------------------------------------------------------------------
 // Validações
@@ -62,6 +72,13 @@ export const createOrderSchema = z
     if (o.type !== "mesa" && o.tableId) {
       ctx.addIssue({ code: "custom", path: ["tableId"], message: "Somente pedidos de mesa têm tableId" });
     }
+    if (o.type === "mesa" && o.serviceFeePercent !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["serviceFeePercent"],
+        message: "Na mesa, a taxa de serviço é definida na conta da mesa",
+      });
+    }
     if (o.type === "delivery") {
       if (!o.deliveryAddress) {
         ctx.addIssue({ code: "custom", path: ["deliveryAddress"], message: "Delivery exige endereço" });
@@ -86,15 +103,7 @@ export const updateOrderSchema = z.object({
 
 export const closeOrderSchema = z.object({
   discountCents: cents.optional(),
-  payments: z
-    .array(
-      z.object({
-        method: z.enum(PAYMENT_METHODS),
-        amountCents: positiveCents,
-        dueDate: dateOnly.optional(), // para "fiado"/"outros": quando o cliente vai pagar
-      }),
-    )
-    .min(1, "Informe ao menos uma forma de pagamento"),
+  payments: paymentsSchema.min(1, "Informe ao menos uma forma de pagamento"),
 });
 
 export const cancelOrderSchema = z.object({ reason: z.string().trim().min(1, "Informe o motivo") });
@@ -102,6 +111,7 @@ export const cancelOrderSchema = z.object({ reason: z.string().trim().min(1, "In
 export const orderFiltersSchema = z.object({
   status: z.enum([...ORDER_STATUSES, "ativos"]).optional(), // "ativos" = não fechados/cancelados
   type: z.enum(ORDER_TYPES).optional(),
+  billId: z.coerce.number().int().positive().optional(), // pedidos de uma conta de mesa
   date: dateOnly.optional(), // dia de criação (YYYY-MM-DD, UTC)
 });
 
@@ -132,6 +142,7 @@ export interface Order {
   type: OrderType;
   status: OrderStatus;
   tableId: number | null;
+  billId: number | null;
   customerName: string | null;
   customerPhone: string | null;
   deliveryAddress: string | null;
@@ -164,7 +175,7 @@ export class OrdersService {
   list(input: z.input<typeof orderFiltersSchema> = {}): Order[] {
     const f = orderFiltersSchema.parse(input);
     const where: string[] = [];
-    const params: string[] = [];
+    const params: (string | number)[] = [];
     if (f.status === "ativos") {
       where.push("status NOT IN ('fechado','cancelado')");
     } else if (f.status) {
@@ -174,6 +185,10 @@ export class OrdersService {
     if (f.type) {
       where.push("type = ?");
       params.push(f.type);
+    }
+    if (f.billId) {
+      where.push("bill_id = ?");
+      params.push(f.billId);
     }
     if (f.date) {
       where.push("substr(created_at, 1, 10) = ?");
@@ -194,28 +209,29 @@ export class OrdersService {
   create(input: z.input<typeof createOrderSchema>): Order {
     const d = createOrderSchema.parse(input);
     return transaction(this.db, () => {
-      if (d.type === "mesa") this.deps.tables.assertAvailableForOrder(d.tableId!);
+      // Pedido de mesa entra na conta aberta da mesa (abre uma se for o primeiro).
+      const billId = d.type === "mesa" ? this.deps.tables.ensureOpenBill(d.tableId!) : null;
       const now = nowIso();
       const { lastInsertRowid } = this.db
         .prepare(
-          `INSERT INTO orders (type, table_id, customer_name, customer_phone, delivery_address, delivery_fee_cents,
+          `INSERT INTO orders (type, table_id, bill_id, customer_name, customer_phone, delivery_address, delivery_fee_cents,
                                service_fee_percent, notes, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           d.type,
           d.tableId ?? null,
+          billId,
           d.customerName ?? null,
           d.customerPhone ?? null,
           d.deliveryAddress ?? null,
           d.deliveryFeeCents ?? 0,
-          d.serviceFeePercent ?? DEFAULT_SERVICE_FEE[d.type],
+          d.serviceFeePercent ?? 0,
           d.notes ?? null,
           now,
           now,
         );
       const id = Number(lastInsertRowid);
-      if (d.type === "mesa") this.deps.tables.writeStatus(d.tableId!, "ocupada");
       for (const item of d.items) this.insertItem(id, item, false);
       return this.get(id);
     });
@@ -226,6 +242,9 @@ export class OrdersService {
     const o = this.assertActive(id);
     if (o.type !== "delivery" && (d.deliveryAddress !== undefined || d.deliveryFeeCents !== undefined)) {
       throw new AppError("Endereço/taxa de entrega só em delivery");
+    }
+    if (o.type === "mesa" && (d.serviceFeePercent !== undefined || d.discountCents !== undefined)) {
+      throw new AppError("Na mesa, taxa de serviço e desconto são definidos na conta da mesa");
     }
     this.db
       .prepare(
@@ -294,13 +313,19 @@ export class OrdersService {
   }
 
   /**
-   * Fecha (recebe) o pedido: aplica desconto, valida que os pagamentos somam o
-   * total, baixa o estoque pendente, libera a mesa e gera as contas a receber.
+   * Fecha (recebe) um pedido de balcão/delivery: aplica desconto, valida que os
+   * pagamentos somam o total, baixa o estoque pendente e gera as contas a receber.
+   * Pedidos de mesa são pagos pela conta da mesa (BillsService.close).
    */
   close(orderId: number, input: z.input<typeof closeOrderSchema>): { order: Order; receivables: Receivable[] } {
     const d = closeOrderSchema.parse(input);
     return transaction(this.db, () => {
       let o = this.assertActive(orderId);
+      if (o.type === "mesa") {
+        throw new ConflictError(
+          `Pedido #${orderId} é da mesa: ele é pago junto com a conta da mesa (POST /bills/${o.billId}/close)`,
+        );
+      }
       if (o.items.length === 0) throw new AppError("Pedido sem itens não pode ser fechado; cancele-o");
       if (d.discountCents !== undefined) {
         this.db.prepare("UPDATE orders SET discount_cents = ? WHERE id = ?").run(d.discountCents, orderId);
@@ -308,26 +333,17 @@ export class OrdersService {
       }
       if (o.totals.totalCents < 0) throw new AppError("Desconto maior que o valor do pedido");
 
-      const paid = d.payments.reduce((sum, p) => sum + p.amountCents, 0);
-      if (paid !== o.totals.totalCents) {
-        throw new AppError(`Pagamentos somam ${paid} centavos, mas o total do pedido é ${o.totals.totalCents}`);
-      }
-      if (d.payments.some((p) => p.method === "fiado") && !o.customerName) {
-        throw new AppError("Para pagamento fiado, informe o nome do cliente no pedido");
-      }
-      if (d.payments.some((p) => p.method === "outros" && !p.dueDate)) {
-        throw new AppError('Pagamento "outros" exige dueDate');
-      }
+      assertPaymentsMatch(d.payments, o.totals.totalCents, o.customerName);
 
       this.consumeStock(o);
       const now = nowIso();
       this.db
         .prepare("UPDATE orders SET status = 'fechado', closed_at = ?, updated_at = ? WHERE id = ?")
         .run(now, now, orderId);
-      if (o.tableId) this.deps.tables.writeStatus(o.tableId, "livre");
 
       const receivables = d.payments.map((p) =>
-        this.deps.receivables.createFromOrderPayment({
+        this.deps.receivables.createFromSale({
+          description: `Pedido #${orderId} (${o.type})`,
           orderId,
           paymentMethod: p.method,
           amountCents: p.amountCents,
@@ -339,16 +355,18 @@ export class OrdersService {
     });
   }
 
-  /** Cancela o pedido. Insumos já usados na cozinha NÃO voltam ao estoque (desperdício). */
+  /**
+   * Cancela o pedido. Insumos já usados na cozinha NÃO voltam ao estoque (desperdício).
+   * Na mesa, cancelar um pedido não libera a mesa: ela continua com a conta aberta.
+   */
   cancel(orderId: number, input: z.input<typeof cancelOrderSchema>): Order {
     const { reason } = cancelOrderSchema.parse(input);
     return transaction(this.db, () => {
-      const o = this.assertActive(orderId);
+      this.assertActive(orderId);
       const now = nowIso();
       this.db
         .prepare("UPDATE orders SET status = 'cancelado', cancel_reason = ?, closed_at = ?, updated_at = ? WHERE id = ?")
         .run(reason, now, now, orderId);
-      if (o.tableId) this.deps.tables.writeStatus(o.tableId, "livre");
       return this.get(orderId);
     });
   }
@@ -430,6 +448,7 @@ export class OrdersService {
       type: r.type,
       status: r.status,
       tableId: r.table_id,
+      billId: r.bill_id,
       customerName: r.customer_name,
       customerPhone: r.customer_phone,
       deliveryAddress: r.delivery_address,

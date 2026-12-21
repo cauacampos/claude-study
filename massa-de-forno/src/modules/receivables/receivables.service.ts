@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Database } from "../../db/connection.js";
-import { ConflictError, NotFoundError } from "../../shared/errors.js";
+import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { addDays, nowIso, today } from "../../shared/dates.js";
 import { dateOnly, positiveCents } from "../../shared/validation.js";
 
@@ -21,6 +21,30 @@ export const SETTLEMENT_DAYS: Record<PaymentMethod, number | null> = {
   outros: null, // exige data informada
 };
 
+/** Lista de pagamentos usada para fechar um pedido de balcão/delivery ou uma conta de mesa. */
+export const paymentsSchema = z.array(
+  z.object({
+    method: z.enum(PAYMENT_METHODS),
+    amountCents: positiveCents,
+    dueDate: dateOnly.optional(), // para "fiado"/"outros": quando o cliente vai pagar
+  }),
+);
+export type PaymentInput = z.infer<typeof paymentsSchema>[number];
+
+/** Confere se os pagamentos fecham exatamente o total e se cada forma tem o que precisa. */
+export function assertPaymentsMatch(payments: PaymentInput[], totalCents: number, customerName: string | null): void {
+  const paid = payments.reduce((sum, p) => sum + p.amountCents, 0);
+  if (paid !== totalCents) {
+    throw new AppError(`Pagamentos somam ${paid} centavos, mas o total é ${totalCents}`);
+  }
+  if (payments.some((p) => p.method === "fiado") && !customerName) {
+    throw new AppError("Para pagamento fiado, informe o nome do cliente");
+  }
+  if (payments.some((p) => p.method === "outros" && !p.dueDate)) {
+    throw new AppError('Pagamento "outros" exige dueDate');
+  }
+}
+
 export const createReceivableSchema = z.object({
   description: z.string().trim().min(1),
   paymentMethod: z.enum(PAYMENT_METHODS),
@@ -40,6 +64,7 @@ export interface Receivable {
   id: number;
   description: string;
   orderId: number | null;
+  billId: number | null;
   paymentMethod: PaymentMethod;
   amountCents: number;
   dueDate: string;
@@ -102,11 +127,14 @@ export class ReceivablesService {
   }
 
   /**
-   * Cria a conta a receber de um pagamento de pedido. Dinheiro/Pix já nascem
+   * Cria a conta a receber de uma venda: pagamento de um pedido de balcão/delivery
+   * (orderId) ou de uma conta de mesa (billId). Dinheiro/Pix já nascem
    * recebidos; cartão e fiado ficam pendentes até a data prevista.
    */
-  createFromOrderPayment(params: {
-    orderId: number;
+  createFromSale(params: {
+    description: string;
+    orderId?: number;
+    billId?: number;
     paymentMethod: PaymentMethod;
     amountCents: number;
     customerName: string | null;
@@ -118,12 +146,13 @@ export class ReceivablesService {
     const now = nowIso();
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO receivables (description, order_id, payment_method, amount_cents, due_date, status, received_at, customer_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO receivables (description, order_id, bill_id, payment_method, amount_cents, due_date, status, received_at, customer_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
-        `Pedido #${params.orderId}`,
-        params.orderId,
+        params.description,
+        params.orderId ?? null,
+        params.billId ?? null,
         params.paymentMethod,
         params.amountCents,
         dueDate,
@@ -157,6 +186,7 @@ function toReceivable(r: Row): Receivable {
     id: r.id,
     description: r.description,
     orderId: r.order_id,
+    billId: r.bill_id,
     paymentMethod: r.payment_method,
     amountCents: r.amount_cents,
     dueDate: r.due_date,
