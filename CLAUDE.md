@@ -37,6 +37,7 @@ API de gestão de restaurante — Node 22 + TypeScript (tsx), Express 5, Zod, `n
 - Telas em `massa-de-forno/web/` (React 19 + Vite + TS, projeto separado com seu próprio
   `package.json`; comandos `npm run dev|build|typecheck` dentro de `web/`). Fala com a API por
   `/api` (proxy do Vite, sem CORS) via `src/api/client.ts`. Visual baseado nos layouts do
-  usuário: tema claro azul e escuro roxo por variáveis CSS em `src/styles/global.css`;
+  usuário, com as cores da casa (marrom + laranja; nada de azul/roxo dos layouts de exemplo):
+  tema claro e escuro por variáveis CSS em `src/styles/global.css`;
   sempre responsivo (celular, tablet, desktop). Sem fotos de pratos por enquanto. Permissões
   da tela espelham os grupos da API (`src/auth/AuthContext.tsx`).

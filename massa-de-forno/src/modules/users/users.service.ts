@@ -27,6 +27,9 @@ export const createUserSchema = z.object({
   role: z.enum(ROLES),
 });
 
+/** Primeiro acesso: o perfil é sempre dono (um "role" enviado é ignorado). */
+export const setupSchema = createUserSchema.omit({ role: true });
+
 export const updateUserSchema = z.object({
   name: z.string().trim().min(1).optional(),
   role: z.enum(ROLES).optional(),
@@ -71,9 +74,9 @@ export class UsersService {
    * Primeiro acesso: cria o usuário dono quando ainda não existe nenhum usuário.
    * Depois disso, novos usuários só são criados por dono/gerente.
    */
-  setup(input: z.input<typeof createUserSchema>): User {
+  setup(input: z.input<typeof setupSchema>): User {
     if (this.hasAnyUser()) throw new AppError("O sistema já foi configurado; faça login", 409);
-    return this.insert({ ...createUserSchema.parse(input), role: "dono" });
+    return this.insert({ ...setupSchema.parse(input), role: "dono" });
   }
 
   create(input: z.input<typeof createUserSchema>, actor: AuthUser): User {

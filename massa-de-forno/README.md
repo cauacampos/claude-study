@@ -3,8 +3,8 @@
 API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardápio, mesas e
 contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
-As telas ficam em [`web/`](web/) (React). Já prontas: **login** e **painel**; as outras entram
-aos poucos. Veja [Telas](#telas-web).
+As telas ficam em [`web/`](web/) (React). Já prontas: **primeiro acesso** (cadastro do dono),
+**login**, **painel** e **usuários** (cadastro da equipe); as outras entram aos poucos. Veja [Telas](#telas-web).
 
 ## Stack
 
@@ -63,11 +63,20 @@ Abra `http://localhost:5173` e entre com um usuário do seed (ex.: `dono` / `mas
 O Vite repassa tudo o que começa com `/api` para a API em `http://localhost:3000` (outra
 porta: variável `API_URL`), por isso a API não precisa de CORS.
 
-- **Tema claro e escuro**: botão de lua/sol na barra de cima. A escolha fica salva no
+- **Cores da casa**: marrom com tons de laranja. **Tema claro e escuro**: botão de lua/sol na barra de cima. A escolha fica salva no
   navegador; na primeira visita segue o tema do sistema.
-- **Responsivo**: no computador o painel tem a fila de pedidos à direita; em notebook/tablet a
-  fila desce para logo depois dos indicadores; abaixo de 1024 px o menu vira gaveta (☰).
-- **Login**: o token fica no navegador; se a sessão expirar (401), volta para o login.
+- **Responsivo**: no computador o painel tem a fila de pedidos à direita; abaixo de 1200 px a
+  fila desce para logo depois dos indicadores e o menu vira gaveta (☰); no celular as janelas
+  (ex.: novo usuário) sobem de baixo.
+- **Primeiro acesso** (`/primeiro-acesso`): com o banco sem nenhum usuário, o login manda
+  para cá para criar a conta do **dono** (nome, usuário, senha e confirmação); depois entra
+  direto. Com o sistema já configurado, a tela só avisa e leva ao login.
+- **Login**: o token fica no navegador; se a sessão expirar (401), volta para o login. Quem não
+  tem conta pede ao dono ou gerente (não existe auto-cadastro de funcionário).
+- **Usuários** (`/usuarios`, só dono e gerente): lista com busca, perfil, situação e último
+  acesso; **Novo usuário** (nome, usuário, perfil e senha inicial) e editar (nome, perfil, nova
+  senha, ativar/desativar). As regras da API aparecem na tela: só o dono cria ou altera outro
+  dono, e ninguém muda o próprio perfil nem se desativa. Usuário desativado não entra.
 - **Painel** (atualiza sozinho a cada 15 s):
   - indicadores: faturamento de hoje com a variação sobre ontem (só dono/gerente; para os
     outros, mesas ocupadas), pedidos em andamento (e quantos estão prontos) e aguardando
@@ -87,7 +96,7 @@ Comandos em `web/`: `npm run dev`, `npm run build` (gera `dist/`), `npm run prev
 
 ## Login e permissões
 
-Toda rota exige login, menos `GET /health`, `POST /auth/setup` e `POST /auth/login`.
+Toda rota exige login, menos `GET /health`, `GET|POST /auth/setup` e `POST /auth/login`.
 
 1. Entre com usuário e senha e receba um **token** (vale 12 horas, um turno):
 
@@ -105,6 +114,8 @@ Toda rota exige login, menos `GET /health`, `POST /auth/setup` e `POST /auth/log
 
 Em um banco vazio (sem seed), o primeiro usuário é criado com `POST /auth/setup`
 (`{"name","username","password"}`); ele vira o **dono**. Depois disso, o setup é bloqueado.
+`GET /auth/setup` responde `{"available": true}` enquanto o primeiro acesso estiver liberado
+(a tela de login usa isso para abrir o cadastro do dono).
 
 | Perfil | O que pode fazer |
 |---|---|
@@ -444,6 +455,7 @@ Simplificações a saber:
 | Método | Rota | O que faz |
 |---|---|---|
 | GET | `/health` | verifica se a API está no ar (público) |
+| GET | `/auth/setup` | `{available}`: se o primeiro acesso ainda está liberado (público) |
 | POST | `/auth/setup` | primeiro acesso: cria o dono (público, só com banco vazio) |
 | POST | `/auth/login` | entrar e receber o token (público) |
 | POST | `/auth/logout` | sair (invalida o token) |

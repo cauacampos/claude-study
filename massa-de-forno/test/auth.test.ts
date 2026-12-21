@@ -26,6 +26,7 @@ test("sem login a API recusa; /health e /auth/login são públicos", async () =>
     assert.equal((await api.call("GET", "/auth/me", undefined, ok.body.token)).status, 401);
 
     // Setup só funciona uma vez
+    assert.deepEqual((await api.call("GET", "/auth/setup")).body, { available: false });
     assert.equal((await api.call("POST", "/auth/setup", { name: "X", username: "xx1", password: "123456", role: "dono" })).status, 409);
   } finally {
     api.close();
@@ -73,7 +74,7 @@ test("permissões por perfil", async () => {
 
 test("gerente não cria dono; usuário desativado perde o acesso", () => {
   const s = createServices(openDatabase(":memory:"));
-  const dono = s.users.setup({ name: "Dono", username: "dono", password: PASSWORD, role: "dono" });
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: PASSWORD });
   const gerente = s.users.create({ name: "G", username: "ger", password: PASSWORD, role: "gerente" }, dono);
   assert.throws(() => s.users.create({ name: "D2", username: "dono2", password: PASSWORD, role: "dono" }, gerente), /Só o dono/);
 
@@ -84,4 +85,24 @@ test("gerente não cria dono; usuário desativado perde o acesso", () => {
   assert.throws(() => s.users.authenticate(token), /Login inválido/);
   assert.throws(() => s.users.login({ username: "ana", password: PASSWORD }), /desativado/);
   assert.throws(() => s.users.update(gerente.id, { active: false }, gerente), /próprio usuário/);
+});
+
+test("primeiro acesso: GET /auth/setup diz se dá para criar o dono", async () => {
+  const { createApp } = await import("../src/app.js");
+  const { app } = createApp(openDatabase(":memory:"));
+  const server = app.listen(0);
+  const base = `http://localhost:${(server.address() as import("node:net").AddressInfo).port}`;
+  try {
+    assert.deepEqual(await (await fetch(`${base}/auth/setup`)).json(), { available: true });
+    const res = await fetch(`${base}/auth/setup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Maria", username: "maria", password: "123456" }),
+    });
+    assert.equal(res.status, 201);
+    assert.equal((await res.json()).role, "dono");
+    assert.deepEqual(await (await fetch(`${base}/auth/setup`)).json(), { available: false });
+  } finally {
+    server.close();
+  }
 });

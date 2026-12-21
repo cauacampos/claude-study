@@ -7,7 +7,7 @@ import { addDays, localParts, today } from "../src/shared/dates.js";
 function scenario() {
   const ctx = setup();
   const { s, mesa1, lasanha, refrigerante } = ctx;
-  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha123", role: "dono" });
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha123" });
   const garcom = s.users.create({ name: "Bia", username: "bia", password: "senha123", role: "garcom" }, dono);
   const caixa = s.users.create({ name: "Caio", username: "caio", password: "senha123", role: "caixa" }, dono);
 

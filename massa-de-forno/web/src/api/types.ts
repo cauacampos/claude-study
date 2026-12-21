@@ -79,3 +79,10 @@ export interface ProductRanking {
   revenueCents: number;
   abcClass: "A" | "B" | "C";
 }
+
+/** Usuário como a lista de /users devolve. */
+export interface StaffUser extends User {
+  active: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}

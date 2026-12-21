@@ -7,16 +7,15 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Moon,
   Package,
-  Sun,
   UtensilsCrossed,
+  Users,
   Wallet,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { ADMIN, CASHIER, can, useAuth } from "../auth/AuthContext";
-import { useTheme } from "../theme/ThemeContext";
+import { ThemeToggle } from "./ThemeToggle";
 import { initials, ROLE_LABEL } from "../lib/format";
 import type { Role } from "../api/types";
 import { Logo } from "./Logo";
@@ -37,12 +36,12 @@ export const NAV: NavItem[] = [
   { to: "/estoque", label: "Estoque", icon: Package },
   { to: "/financeiro", label: "Financeiro", icon: Wallet, roles: CASHIER },
   { to: "/relatorios", label: "Relatórios", icon: BarChart3, roles: ADMIN },
+  { to: "/usuarios", label: "Usuários", icon: Users, roles: ADMIN },
 ];
 
 /** Estrutura das telas logadas: barra de cima (logo, menu, tema, usuário) + conteúdo. */
 export function AppLayout() {
   const { user, logout } = useAuth();
-  const { theme, toggle } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
 
@@ -71,14 +70,7 @@ export function AppLayout() {
           ))}
         </nav>
         <div className="topbar__actions">
-          <button
-            className="icon-btn"
-            onClick={toggle}
-            aria-label={theme === "dark" ? "Usar tema claro" : "Usar tema escuro"}
-            title={theme === "dark" ? "Tema claro" : "Tema escuro"}
-          >
-            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-          </button>
+          <ThemeToggle />
           {user && (
             <div className="user-chip">
               <span className="avatar" aria-hidden>

@@ -182,7 +182,7 @@ test("cancelar item: não é cobrado; combo cancela inteiro; tudo cancelado canc
 
 test("comandas: uma por setor, com mesa, número do envio e observações", () => {
   const { s, mesa1, lasanha, cerveja } = setupWithCombo();
-  const garcom = s.users.setup({ name: "João", username: "joao", password: "senha123", role: "dono" });
+  const garcom = s.users.setup({ name: "João", username: "joao", password: "senha123" });
   const o = s.orders.create(
     {
       type: "mesa",

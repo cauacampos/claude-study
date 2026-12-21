@@ -29,7 +29,7 @@ export async function startApi() {
     return { status: res.status, body: isJson && text ? JSON.parse(text) : null, text };
   };
 
-  const dono = services.users.setup({ name: "Dono", username: "dono", password: PASSWORD, role: "dono" });
+  const dono = services.users.setup({ name: "Dono", username: "dono", password: PASSWORD });
   for (const role of ["gerente", "caixa", "garcom", "cozinha"] as const) {
     services.users.create({ name: role, username: role, password: PASSWORD, role }, dono);
   }

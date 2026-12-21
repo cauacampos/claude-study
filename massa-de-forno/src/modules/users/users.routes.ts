@@ -7,6 +7,10 @@ import { idParam } from "../../shared/validation.js";
 /** Rotas públicas de login + rotas do usuário logado. */
 export function authRoutes(service: UsersService): Router {
   const r = Router();
+  // Primeiro acesso: diz se ainda dá para criar o dono (a tela de login usa isso)
+  r.get("/setup", (_req, res) => {
+    res.json({ available: !service.hasAnyUser() });
+  });
   // Primeiro acesso: cria o dono (só funciona enquanto não existe nenhum usuário)
   r.post("/setup", (req, res) => {
     res.status(201).json(service.setup(req.body));

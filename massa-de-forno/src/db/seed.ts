@@ -16,7 +16,7 @@ const s = createServices(db);
 const SEED_PASSWORD = "massa123";
 
 transaction(db, () => {
-  const dono = s.users.setup({ name: "Dono", username: "dono", password: SEED_PASSWORD, role: "dono" });
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: SEED_PASSWORD });
   s.users.create({ name: "Gerente", username: "gerente", password: SEED_PASSWORD, role: "gerente" }, dono);
   const caixa = s.users.create({ name: "Caixa", username: "caixa", password: SEED_PASSWORD, role: "caixa" }, dono);
   const joao = s.users.create({ name: "Garçom João", username: "joao", password: SEED_PASSWORD, role: "garcom" }, dono);

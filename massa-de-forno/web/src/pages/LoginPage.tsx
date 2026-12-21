@@ -1,23 +1,32 @@
-import { useState, type FormEvent } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { Eye, EyeOff, LogIn, Moon, Sun } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { LogIn } from "lucide-react";
+import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import { useTheme } from "../theme/ThemeContext";
 import { Logo } from "../components/Logo";
+import { PasswordInput } from "../components/PasswordInput";
+import { ThemeToggle } from "../components/ThemeToggle";
 
 export function LoginPage() {
   const { user, login } = useAuth();
-  const { theme, toggle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+
+  // Sistema sem nenhum usuário: o primeiro passo é criar a conta do dono.
+  useEffect(() => {
+    api<{ available: boolean }>("/auth/setup")
+      .then((r) => setNeedsSetup(r.available))
+      .catch(() => undefined);
+  }, []);
 
   const from = (location.state as { from?: string } | null)?.from ?? "/";
   if (user) return <Navigate to={from} replace />;
+  if (needsSetup) return <Navigate to="/primeiro-acesso" replace />;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -35,13 +44,7 @@ export function LoginPage() {
 
   return (
     <div className="login">
-      <button
-        className="icon-btn login__theme"
-        onClick={toggle}
-        aria-label={theme === "dark" ? "Usar tema claro" : "Usar tema escuro"}
-      >
-        {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-      </button>
+      <ThemeToggle className="login__theme" />
       <form className="card login__card" onSubmit={submit} noValidate>
         <Logo large />
         <div>
@@ -62,24 +65,13 @@ export function LoginPage() {
         </label>
         <label className="field">
           <span>Senha</span>
-          <span className="field__group">
-            <input
-              name="password"
-              type={showPassword ? "text" : "password"}
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <button
-              type="button"
-              className="icon-btn icon-btn--ghost"
-              onClick={() => setShowPassword((s) => !s)}
-              aria-label={showPassword ? "Esconder senha" : "Mostrar senha"}
-            >
-              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
-          </span>
+          <PasswordInput
+            name="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
         </label>
         {error && (
           <p className="alert" role="alert">
@@ -90,6 +82,11 @@ export function LoginPage() {
           <LogIn size={18} aria-hidden />
           {sending ? "Entrando…" : "Entrar"}
         </button>
+        <p className="login__foot muted">
+          Ainda não tem acesso? Peça ao dono ou gerente para cadastrar você.
+          <br />
+          Sistema novo? <Link to="/primeiro-acesso">Primeiro acesso</Link>
+        </p>
       </form>
     </div>
   );
