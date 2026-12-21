@@ -14,14 +14,16 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number) {
   // (não pisa em dados mais novos, e uma busca lenta não fica sem resultado).
   const seqRef = useRef(0);
   const appliedRef = useRef(0);
+  const lastOkRef = useRef(false);
 
   /** Devolve true se a busca deu certo (os dados na tela são os de agora). */
   const refresh = useCallback(async (): Promise<boolean> => {
     const seq = ++seqRef.current;
     try {
       const d = await loadRef.current();
-      if (seq < appliedRef.current) return true;
+      if (seq < appliedRef.current) return lastOkRef.current;
       appliedRef.current = seq;
+      lastOkRef.current = true;
       setData(d);
       setError(null);
       setUpdatedAt(new Date());
@@ -29,6 +31,7 @@ export function usePolling<T>(load: () => Promise<T>, intervalMs: number) {
     } catch (e) {
       if (seq < appliedRef.current) return false;
       appliedRef.current = seq;
+      lastOkRef.current = false;
       setError(e instanceof Error ? e.message : "Erro ao carregar");
       return false;
     }

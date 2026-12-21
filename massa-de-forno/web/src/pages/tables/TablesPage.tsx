@@ -70,7 +70,8 @@ export function TablesPage() {
       setDone(message);
       // Atualiza antes de trocar de mesa: o painel não mostra a mesa nova ainda como livre.
       const fresh = await refresh();
-      if (nextTableId !== undefined && fresh) setSelectedId(nextTableId);
+      // Sem dados novos, fecha o painel em vez de mostrar a mesa com dados velhos.
+      if (nextTableId !== undefined) setSelectedId(fresh ? nextTableId : null);
     },
     [refresh],
   );
