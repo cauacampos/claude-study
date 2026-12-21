@@ -33,7 +33,7 @@ export const NAV: NavItem[] = [
   { to: "/painel", label: "Painel", icon: LayoutDashboard },
   { to: "/pedidos", label: "Pedidos", icon: ClipboardList, roles: FLOOR },
   { to: "/caixa", label: "Caixa", icon: Banknote, roles: CASHIER },
-  { to: "/mesas", label: "Mesas", icon: UtensilsCrossed },
+  { to: "/mesas", label: "Mesas", icon: UtensilsCrossed, roles: FLOOR },
   { to: "/cozinha", label: "Cozinha", icon: ChefHat },
   { to: "/estoque", label: "Estoque", icon: Package },
   { to: "/financeiro", label: "Financeiro", icon: Wallet, roles: CASHIER },

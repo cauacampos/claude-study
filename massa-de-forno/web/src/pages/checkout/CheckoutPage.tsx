@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Banknote, Bike, CheckCircle2, ShoppingBag, UtensilsCrossed, Wallet } from "lucide-react";
 import { api } from "../../api/client";
 import type { Bill, CashSession, Order, PaymentMethod } from "../../api/types";
@@ -38,7 +39,12 @@ export function CheckoutPage() {
   const { user } = useAuth();
   const { data, error, refresh } = usePolling(load, 15_000);
   const now = useNow(30_000);
-  const [selected, setSelected] = useState<Selected>(null);
+  // Vindo da tela de Mesas ("Receber"): /caixa?conta=<id> já abre a conta.
+  const [params] = useSearchParams();
+  const [selected, setSelected] = useState<Selected>(() => {
+    const conta = Number(params.get("conta"));
+    return Number.isInteger(conta) && conta > 0 ? { kind: "bill", id: conta } : null;
+  });
   const [done, setDone] = useState<string | null>(null);
 
   const target: Target | null = (() => {
@@ -178,7 +184,7 @@ export function CheckoutPage() {
             methods={data.methods}
             cashOpen={cashOpen}
             canDiscount={can(user, ADMIN)}
-            onChanged={refresh}
+            onChanged={async () => void (await refresh())}
             onDone={onDone}
             onClose={() => setSelected(null)}
           />

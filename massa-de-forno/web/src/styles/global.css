@@ -2783,6 +2783,7 @@ button {
   .nav-backdrop,
   .qr-page .page__head button,
   .qr-page__intro,
+  .tables-view-switch,
   .qr-card__actions,
   .qr-card--off {
     display: none !important;
@@ -3074,6 +3075,328 @@ button {
 
 @media (max-width: 767px) {
   .kds .page__head .btn {
+    width: auto;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Mesas (salão)                                                       */
+/* ------------------------------------------------------------------ */
+.tables-page__tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.segmented--2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.segmented__btn {
+  padding: 0 14px;
+}
+
+.segmented__btn[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.floor {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 14px;
+}
+
+.floor-table {
+  width: 100%;
+  min-height: 132px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 14px;
+  text-align: left;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  border-left: 6px solid var(--green);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  font: inherit;
+}
+
+.floor-table:hover {
+  border-color: var(--primary);
+}
+
+.floor-table[aria-pressed="true"] {
+  outline: 3px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.floor-table--ocupada {
+  border-left-color: var(--orange);
+  background: var(--orange-soft);
+}
+
+.floor-table--reservada {
+  border-left-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.floor-table--inativa {
+  border-left-color: var(--border);
+  opacity: 0.65;
+}
+
+.floor-table__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.floor-table__number {
+  font-size: 1.75rem;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.floor-table__seats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.floor-table__status {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--green);
+}
+
+.floor-table--ocupada .floor-table__status {
+  color: var(--orange);
+}
+
+.floor-table--reservada .floor-table__status {
+  color: var(--blue);
+}
+
+.floor-table--inativa .floor-table__status {
+  color: var(--text-muted);
+}
+
+.floor-table__info {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.floor-table__foot {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-chip {
+  vertical-align: middle;
+  margin-left: 6px;
+}
+
+.table-chip--livre {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.table-chip--ocupada {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+
+.table-chip--reservada {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.table-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.table-panel__actions .btn {
+  flex: 1 1 140px;
+}
+
+.table-panel__who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 1.0625rem;
+}
+
+.table-panel__notes {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--yellow-soft);
+  color: var(--yellow);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.table-orders,
+.table-tabs,
+.split-orders {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.table-orders li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px dashed var(--border);
+}
+
+.table-orders li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.table-orders__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.table-orders__total {
+  margin-left: auto;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-orders__tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.table-orders__tab select {
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.table-tabs li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--border);
+}
+
+.table-tabs li:first-child {
+  border-top: 0;
+}
+
+.table-tabs__new {
+  display: flex;
+  gap: 8px;
+}
+
+.table-tabs__new input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.table-tabs__new .btn {
+  height: 40px;
+}
+
+.table-panel__totals .total-row {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-picker--big {
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+}
+
+.table-picker--big .table-pick {
+  height: 52px;
+  font-size: 1.0625rem;
+}
+
+.table-pick[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.split-orders li label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--border);
+  font-size: 0.875rem;
+}
+
+.split-orders li:first-child label {
+  border-top: 0;
+}
+
+.split-orders li label > span:nth-child(2) {
+  flex: 1;
+}
+
+.split-orders input {
+  margin-top: 3px;
+  accent-color: var(--primary);
+}
+
+@media (max-width: 767px) {
+  .floor {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .tables-page .page__head .btn {
     width: auto;
   }
 }

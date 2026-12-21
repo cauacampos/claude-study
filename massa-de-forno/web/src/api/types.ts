@@ -68,12 +68,14 @@ export interface BillPart {
 
 export interface Bill {
   id: number;
+  tableId: number;
   tableNumber: number;
   tables: { id: number; number: number; main: boolean }[];
   status: "aberta" | "paga" | "cancelada" | "unida";
   customerId: number | null;
   customerName: string | null;
   serviceFeePercent: number;
+  notes: string | null;
   orders: Order[];
   pendingOrderIds: number[];
   parts: BillPart[];
@@ -125,10 +127,15 @@ export interface LoyaltyReward {
   expiresAt: string | null;
 }
 
+export type TableStatus = "livre" | "ocupada" | "reservada" | "inativa";
+
 export interface RestaurantTable {
   id: number;
   number: number;
-  status: "livre" | "ocupada" | "reservada" | "inativa";
+  seats: number;
+  status: TableStatus;
+  /** Conta aberta (mesa juntada aponta para a conta da principal). */
+  openBillId: number | null;
 }
 
 export interface Ingredient {

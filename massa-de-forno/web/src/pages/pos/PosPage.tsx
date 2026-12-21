@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   Layers,
@@ -29,7 +30,12 @@ export function PosPage() {
   const [category, setCategory] = useState(ALL);
   const [q, setQ] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [form, setForm] = useState<OrderForm>(() => emptyForm());
+  // Vindo da tela de Mesas ("Lançar pedido"): /pedidos?mesa=<id> já escolhe a mesa.
+  const [params] = useSearchParams();
+  const [form, setForm] = useState<OrderForm>(() => {
+    const mesa = Number(params.get("mesa"));
+    return Number.isInteger(mesa) && mesa > 0 ? { ...emptyForm("mesa"), tableId: mesa } : emptyForm();
+  });
   const [combo, setCombo] = useState<Product | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -4,7 +4,7 @@ API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardáp
 contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
 As telas ficam em [`web/`](web/) (React). Já prontas: **cardápio público** (página inicial, sem
-login), **cozinha** (comandas em tempo real), **pedido pelo QR code da mesa**, **QR codes das mesas**, **primeiro acesso** (cadastro do dono),
+login), **cozinha** (comandas em tempo real), **mesas** (salão, juntar/trocar/dividir e QR codes), **pedido pelo QR code da mesa**, **primeiro acesso** (cadastro do dono),
 **login**, **painel**, **pedidos (PDV)**, **caixa** (pagamento) e **usuários** (cadastro da
 equipe); as outras entram
 aos poucos. Veja [Telas](#telas-web).
@@ -85,12 +85,28 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   pedido**. Depois, **Seus pedidos** mostra cada um: esperando o garçom, na cozinha, pronto,
   entregue ou recusado (atualiza a cada 15 s; o celular lembra os pedidos que fez naquela
   mesa). QR inválido ou mesa inativa: aviso para chamar o garçom.
-- **Mesas** (`/mesas`): por enquanto, para dono e gerente, os **QR codes das mesas** — um
-  cartão por mesa com o QR, **Copiar link**, **Novo código** (o QR antigo para de funcionar;
-  use se uma foto do QR vazou) e **Imprimir** (só os cartões, 3 por linha). Se o sistema
-  estiver aberto em `localhost`, a tela avisa que esse endereço não abre no celular do
-  cliente: abra pelo endereço da rede ou do site antes de imprimir. Os outros perfis ainda
-  veem "Esta tela ainda vai ser feita".
+- **Mesas** (`/mesas`, salão, caixa e gestão): o salão em cartões, um por mesa, com número,
+  lugares e cor do status (verde livre, laranja ocupada, marrom reservada, cinza inativa);
+  ocupada mostra o nome, há quanto tempo está aberta, quanto falta pagar, "pedido em andamento" e as
+  mesas juntadas ("+ mesa 4" / "junto com a mesa 3"). Filtro por status com contagem.
+  Tocando numa mesa abre o painel (no celular, uma folha que sobe):
+  - **livre/reservada**: **Abrir mesa** com nome e observação opcionais (a conta também abre
+    sozinha no primeiro pedido), **Reservar** / **Cancelar reserva** e **Tirar de uso**;
+    inativa: **Reativar**;
+  - **ocupada**: **Lançar pedido** (vai ao PDV já com a mesa escolhida), **Receber** (caixa:
+    abre a conta no caixa), **Pré-conta**; os pedidos com status e total, e em cada um a
+    **comanda** de quem é; criar **comandas individuais** e ver quanto falta em cada; subtotal,
+    10%, desconto, já pago e falta pagar; **Juntar mesa** (livre entra na conta; ocupada tem a
+    conta unida a esta), **Separar** uma mesa juntada, **Trocar de mesa** (a conta vai para uma
+    mesa livre) e **Dividir a mesa** (leva os pedidos escolhidos para a conta de outra mesa);
+    conta aberta sem nenhum pedido: **Liberar mesa** (caixa);
+  - mesa juntada mostra a conta da principal e **Separar esta mesa**.
+  Dono e gerente também têm **Nova mesa**, editar número e lugares (lápis no painel, só com a
+  mesa sem conta) e a aba **QR codes**: um cartão por mesa com o QR, **Copiar link**, **Novo
+  código** (o QR antigo para de funcionar; use se uma foto do QR vazou) e **Imprimir** (só os
+  cartões, 3 por linha). Se o sistema estiver aberto em `localhost`, a tela avisa que esse
+  endereço não abre no celular do cliente: abra pelo endereço da rede ou do site antes de
+  imprimir. A cozinha não vê a tela de mesas.
 - **Cozinha** (`/cozinha`, todos os perfis): as comandas enviadas, cada uma com mesa ou
   balcão/delivery e cliente, número do pedido (e do envio, quando é o 2º, 3º...), observação
   do pedido em destaque, itens com quantidade, "do Combo X" nas escolhas de combo e a

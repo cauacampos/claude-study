@@ -65,7 +65,8 @@ export function OrderPanel(props: {
   const missing =
     cart.length === 0
       ? "Adicione itens do cardápio"
-      : form.type === "mesa" && !form.tableId
+      : form.type === "mesa" &&
+          !props.tables.some((t) => t.id === form.tableId && t.status !== "inativa")
         ? "Escolha a mesa"
         : form.type === "delivery" && (!form.customerPhone.trim() || !form.deliveryAddress.trim())
           ? "Delivery precisa de telefone e endereço"

@@ -11,8 +11,8 @@ import { PosPage } from "./pages/pos/PosPage";
 import { CheckoutPage } from "./pages/checkout/CheckoutPage";
 import { CatalogPage } from "./pages/CatalogPage";
 import { TableOrderPage } from "./pages/TableOrderPage";
-import { TableQrPage } from "./pages/TableQrPage";
 import { KitchenPage } from "./pages/kitchen/KitchenPage";
+import { TablesPage } from "./pages/tables/TablesPage";
 
 export function App() {
   return (
@@ -47,8 +47,14 @@ export function App() {
             </RequireRole>
           }
         />
-        {/* Por enquanto a tela de Mesas é só a dos QR codes (dono/gerente). */}
-        <Route path="mesas" element={<MesasPage />} />
+        <Route
+          path="mesas"
+          element={
+            <RequireRole roles={FLOOR}>
+              <TablesPage />
+            </RequireRole>
+          }
+        />
         {/* Cozinha: todos veem (o garçom acompanha os prontos); a fila é a mesma da API. */}
         <Route path="cozinha" element={<KitchenPage />} />
         <Route
@@ -89,12 +95,6 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   }
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   return children;
-}
-
-/** Mesas: dono/gerente veem os QR codes; o resto da tela ainda vai ser feito. */
-function MesasPage() {
-  const { user } = useAuth();
-  return can(user, ADMIN) ? <TableQrPage /> : <ComingSoonPage title="Mesas" />;
 }
 
 /** Tela restrita a alguns perfis: os outros voltam para o painel. */
