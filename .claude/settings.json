@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/revisar-ao-parar.sh",
+            "timeout": 30,
+            "statusMessage": "Conferindo se há código sem revisão..."
+          }
+        ]
+      }
+    ]
+  }
+}
