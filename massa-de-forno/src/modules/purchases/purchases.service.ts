@@ -444,7 +444,7 @@ export class PurchasesService {
       let withoutSupplier: ShoppingListItem[] = [];
       for (const g of list.groups) {
         if (g.supplierId === null) {
-          withoutSupplier = g.items;
+          withoutSupplier = withoutSupplier.concat(g.items);
           continue;
         }
         if (!this.deps.suppliers.get(g.supplierId).active) {
