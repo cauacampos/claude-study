@@ -43,6 +43,52 @@ transaction(db, () => {
   }
   const i = (name: string) => ing[name]!;
 
+  // Fornecedores, unidades de compra e estoque ideal (usados pela lista de compras)
+  const t = today();
+  const laticinios = s.suppliers.create({
+    name: "Laticínios Serra",
+    contactName: "Marcos",
+    phone: "11933334444",
+    paymentTermDays: 14,
+    leadTimeDays: 2,
+  });
+  const atacado = s.suppliers.create({ name: "Atacado Bom Preço", phone: "1132221100", paymentTermDays: 28, leadTimeDays: 1 });
+  const bebidas = s.suppliers.create({ name: "Distribuidora de Bebidas Sol", paymentTermDays: 7, leadTimeDays: 3 });
+  const purchaseSetup: [string, number, [string, number][], string | null, number][] = [
+    // [insumo, fornecedor, unidades de compra, unidade de compra padrão, estoque ideal]
+    ["Queijo muçarela", laticinios.id, [["caixa", 5]], "caixa", 15],
+    ["Queijo parmesão", laticinios.id, [["peça", 1.5]], "peça", 4],
+    ["Farinha de trigo", atacado.id, [["saco", 25]], "saco", 50],
+    ["Ovo", atacado.id, [["bandeja", 30]], "bandeja", 180],
+    ["Massa de lasanha", atacado.id, [], null, 12],
+    ["Carne moída", atacado.id, [], null, 20],
+    ["Molho de tomate", atacado.id, [["caixa", 12]], null, 24],
+    ["Refrigerante lata", bebidas.id, [["fardo", 12]], "fardo", 96],
+  ];
+  for (const [name, supplierId, units, purchaseUnit, maxStock] of purchaseSetup) {
+    s.ingredients.setUnits(i(name), units.map(([unitName, factor]) => ({ name: unitName, factor })));
+    s.ingredients.update(i(name), { preferredSupplierId: supplierId, purchaseUnit, maxStock });
+  }
+  // Compra recebida, com lote e validade (gera conta a pagar para o Laticínios)
+  const compra = s.purchases.create({
+    supplierId: laticinios.id,
+    items: [{ ingredientId: i("Queijo muçarela"), quantity: 1, unitPriceCents: 22500 }],
+  });
+  s.purchases.send(compra.id);
+  s.purchases.receive(compra.id, {
+    invoiceNumber: "4521",
+    items: [{ itemId: compra.items[0]!.id, quantity: 1, expiresAt: addDays(t, 4), batchCode: "MZ-0423" }],
+  });
+  // Um lote de frango vencendo em 2 dias, para ver o alerta de validade
+  s.ingredients.addMovement(i("Frango desfiado"), {
+    type: "entrada",
+    quantity: 2,
+    expiresAt: addDays(t, 2),
+    batchCode: "FR-77",
+  });
+  // Carne abaixo do mínimo: aparece na lista de compras
+  s.ingredients.addMovement(i("Carne moída"), { type: "ajuste", quantity: 4, reason: "Inventário" });
+
   const bolonhesa = s.products.create({
     name: "Lasanha à Bolonhesa",
     category: "massas",
@@ -109,12 +155,11 @@ transaction(db, () => {
 
   for (let n = 1; n <= 8; n++) s.tables.create({ number: n, seats: n <= 4 ? 4 : 2 });
 
-  const t = today();
   s.payables.create({ description: "Aluguel do salão", category: "aluguel", amountCents: 450000, dueDate: addDays(t, 10) });
   s.payables.create({ description: "Conta de energia", category: "energia", amountCents: 89000, dueDate: addDays(t, 5) });
   s.payables.create({
     description: "Compra de queijos",
-    supplier: "Laticínios Serra",
+    supplierId: laticinios.id,
     category: "fornecedor",
     amountCents: 62000,
     dueDate: addDays(t, -2), // já vencida, para ver o filtro "vencida"

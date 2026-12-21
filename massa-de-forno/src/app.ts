@@ -14,6 +14,8 @@ import { receivablesRoutes } from "./modules/receivables/receivables.routes.js";
 import { reportsRoutes } from "./modules/reports/reports.routes.js";
 import { authRoutes, usersRoutes } from "./modules/users/users.routes.js";
 import { customersRoutes } from "./modules/customers/customers.routes.js";
+import { suppliersRoutes } from "./modules/suppliers/suppliers.routes.js";
+import { purchasesRoutes } from "./modules/purchases/purchases.routes.js";
 import { requireAuth } from "./http/auth.js";
 
 /** Cria a aplicação HTTP. Recebe o banco por parâmetro para facilitar testes. */
@@ -32,6 +34,8 @@ export function createApp(db: Database) {
   app.use("/users", usersRoutes(services.users));
   app.use("/customers", customersRoutes(services.customers));
   app.use("/ingredients", ingredientsRoutes(services.ingredients));
+  app.use("/suppliers", suppliersRoutes(services.suppliers));
+  app.use("/purchases", purchasesRoutes(services.purchases));
   app.use("/products", productsRoutes(services.products));
   app.use("/tables", tablesRoutes(services.tables, services.bills));
   app.use("/orders", ordersRoutes(services.orders));

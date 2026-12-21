@@ -90,7 +90,9 @@ src/
   shared/              # erros, datas, validações, senhas/tokens
   modules/
     users/             # usuários, login e sessões
-    ingredients/       # insumos e movimentações de estoque
+    ingredients/       # insumos, movimentações, unidades de compra e lotes
+    suppliers/         # fornecedores
+    purchases/         # pedidos de compra e lista de compras automática
     products/          # cardápio e ficha técnica
     tables/            # mesas
     bills/             # conta da mesa: comandas, pagamentos parciais, juntar/dividir mesas
@@ -121,6 +123,54 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - `saida` manual não pode deixar o estoque negativo. Já o `consumo` dos pedidos pode
   (o prato já foi vendido) — saldo negativo indica que o estoque físico precisa de ajuste.
 - `lowStock: true` quando o estoque está no mínimo ou abaixo.
+- O custo do insumo (`costPerUnitCents`) é o da **última compra**, por unidade de estoque.
+
+### Unidades e conversão
+- Cada insumo tem uma **unidade de estoque** (`kg`, `g`, `l`, `ml`, `un`), que é a usada no
+  saldo e nas fichas técnicas. Ela não muda depois que o insumo tem movimentações.
+- `kg`↔`g` e `l`↔`ml` são convertidos automaticamente: dá para dar saída de `500 g` de um
+  insumo controlado em `kg`.
+- **Unidades de compra** são cadastradas por insumo, dizendo quanto valem no estoque:
+  `PUT /ingredients/:id/units [{"name":"caixa","factor":5}]` (1 caixa = 5 kg). A
+  `purchaseUnit` é a unidade em que ele costuma ser comprado (usada na lista de compras).
+- Movimentações e compras aceitam `unit`; o preço informado é por essa unidade e o sistema
+  converte (1 caixa a R$ 225,00 = R$ 45,00 o kg).
+
+### Lotes e validade
+- Toda **entrada** cria um **lote**, com validade (`expiresAt`) e código (`batchCode`) opcionais.
+- Saídas, ajustes para menos e o consumo dos pedidos tiram primeiro do lote que **vence antes**
+  (PVPS/FEFO); lotes sem validade saem por último.
+- `GET /ingredients/batches/expiring?days=7` lista os lotes com saldo que vencem em até N dias,
+  incluindo os já vencidos (`expired: true`). Cada insumo mostra a próxima validade (`nextExpiry`).
+- `POST /ingredients/batches/:id/discard` dá baixa no que sobrou do lote (saída com o motivo
+  "Lote X vencido em ...").
+
+### Fornecedores e compras
+- Fornecedor tem CNPJ/CPF, contato, **prazo de pagamento** (`paymentTermDays`) e **prazo de
+  entrega** (`leadTimeDays`). Cada insumo pode ter um **fornecedor preferido**.
+- Pedido de compra: `rascunho → enviado → recebido` (ou `cancelado` antes de receber).
+  - itens só mudam no rascunho; o preço padrão é o custo atual do insumo;
+  - `POST /purchases/:id/send` marca como enviado (previsão = hoje + prazo de entrega) e
+    `GET /purchases/:id/message` dá o texto pronto para mandar ao fornecedor;
+  - `POST /purchases/:id/receive` faz a **conferência**: sem itens, tudo chegou como pedido;
+    com itens, informa a quantidade que veio (0 = não veio), o preço da nota, a validade e o lote.
+- Ao receber, numa única operação:
+  - entra no estoque (um lote por item, com a validade informada);
+  - o custo dos insumos é atualizado com o preço da nota;
+  - é gerada a **conta a pagar** do fornecedor (vencimento = hoje + prazo de pagamento, ou
+    `dueDate`), ligada ao pedido de compra.
+- Compra recebida não é cancelada: devolução é uma saída de estoque.
+- `GET /suppliers/:id/prices` mostra o último preço pago por insumo a cada fornecedor.
+
+### Lista de compras automática
+- `GET /purchases/shopping-list` lista os insumos que chegaram ao **ponto de pedido**: estoque +
+  o que já está a caminho (compras em rascunho ou enviadas) ≤ estoque mínimo.
+- Sugere quanto comprar para voltar ao **estoque ideal** (`maxStock`; sem ele, o dobro do
+  mínimo), na unidade de compra e arredondado para cima, com custo estimado, agrupado por
+  fornecedor preferido.
+- `POST /purchases/shopping-list/generate` cria um pedido de compra em **rascunho** por
+  fornecedor. Insumos sem fornecedor voltam em `withoutSupplier`. Como os rascunhos contam
+  como "a caminho", gerar de novo não duplica.
 
 ### Cardápio
 - Cada produto tem uma **ficha técnica** (quanto de cada insumo ele usa).
@@ -254,6 +304,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 ### Contas a pagar
 - Categorias: fornecedor, aluguel, energia, água, gás, salário, imposto, manutenção, outros.
 - "Vencida" é calculado: pendente com vencimento antes de hoje (`?status=vencida`).
+- Pode apontar um fornecedor cadastrado (`supplierId`). As geradas pelo recebimento de compra
+  trazem `purchaseOrderId`.
 
 ## Endpoints
 
@@ -268,7 +320,22 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 | GET/PATCH | `/users/:id` | ver / editar (nome, perfil, ativo, senha) |
 | GET/POST | `/ingredients` | listar (`?lowStock=true`) / criar insumo |
 | GET/PATCH | `/ingredients/:id` | ver / editar |
-| GET/POST | `/ingredients/:id/movements` | histórico / registrar entrada, saída, ajuste |
+| GET/POST | `/ingredients/:id/movements` | histórico / registrar entrada, saída, ajuste (aceita `unit`) |
+| PUT | `/ingredients/:id/units` | unidades de compra do insumo |
+| GET | `/ingredients/:id/batches` | lotes com saldo (`?includeEmpty=true`) |
+| GET | `/ingredients/batches/expiring` | lotes vencendo (`?days=7`) |
+| POST | `/ingredients/batches/:id/discard` | descartar o que sobrou do lote |
+| GET/POST | `/suppliers` | listar (`?q=`) / cadastrar fornecedor |
+| GET/PATCH | `/suppliers/:id` | ver / editar |
+| GET | `/suppliers/:id/prices` | último preço pago por insumo |
+| GET/POST | `/purchases` | listar (`?status=&supplierId=`) / criar pedido de compra |
+| GET/PATCH | `/purchases/:id` | ver / editar (itens só no rascunho) |
+| POST | `/purchases/:id/send` | marcar como enviado |
+| GET | `/purchases/:id/message` | texto do pedido para o fornecedor |
+| POST | `/purchases/:id/receive` | receber (estoque + lote + conta a pagar) |
+| POST | `/purchases/:id/cancel` | cancelar (antes de receber) |
+| GET | `/purchases/shopping-list` | lista de compras automática |
+| POST | `/purchases/shopping-list/generate` | gerar pedidos de compra em rascunho |
 | GET/POST | `/products` | listar (`?category=massas`) / criar produto |
 | GET/PATCH | `/products/:id` | ver / editar |
 | PUT | `/products/:id/recipe` | substituir ficha técnica |

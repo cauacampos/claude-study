@@ -28,14 +28,15 @@ Organizadas por área, com uma prioridade sugerida (⭐ = mais importante para c
 - **Integração com iFood/apps** (importar pedidos) — fica para bem depois.
 
 ## Estoque e compras
-- ⭐ **Fornecedores** — cadastro com contato e o que fornecem.
-- ⭐ **Pedido de compra** — registrar a compra, dar entrada no estoque e **gerar a conta a pagar**
-  automaticamente (liga estoque ↔ financeiro).
-- **Validade e lote** dos insumos, com alerta de vencimento.
-- **Conversão de unidades** (comprar em caixa, usar em gramas).
+- ✅ **Fornecedores** — feito (com prazo de pagamento/entrega e último preço pago).
+- ✅ **Pedido de compra** com conferência no recebimento, entrada no estoque e conta a pagar — feito.
+- ✅ **Validade e lote** dos insumos, com alerta de vencimento e consumo PVPS — feito.
+- ✅ **Conversão de unidades** (comprar em caixa, usar em gramas) — feito.
+- **Cotação** — pedir preço a vários fornecedores e escolher o melhor.
+- **Devolução ao fornecedor** — hoje é uma saída de estoque manual.
 - **Produção intermediária** — ex.: o molho bolonhesa é feito em panela e depois usado nos
   pratos (ficha técnica de "semi-acabados").
-- **Lista de compras automática** — o que está abaixo do mínimo e quanto pedir.
+- ✅ **Lista de compras automática** — feito (gera pedidos de compra em rascunho).
 - **Relatório de perdas** — saídas por vencimento/quebra.
 
 ## Financeiro

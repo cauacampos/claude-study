@@ -25,7 +25,8 @@ export async function startApi() {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
-    return { status: res.status, body: text ? JSON.parse(text) : null };
+    const isJson = res.headers.get("content-type")?.includes("application/json");
+    return { status: res.status, body: isJson && text ? JSON.parse(text) : null, text };
   };
 
   const dono = services.users.setup({ name: "Dono", username: "dono", password: PASSWORD, role: "dono" });

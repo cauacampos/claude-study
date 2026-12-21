@@ -19,6 +19,8 @@ export const PAYABLE_CATEGORIES = [
 export const createPayableSchema = z.object({
   description: z.string().trim().min(1),
   supplier: z.string().trim().optional(),
+  /** Fornecedor cadastrado: preenche o nome do fornecedor automaticamente. */
+  supplierId: z.number().int().positive().optional(),
   category: z.enum(PAYABLE_CATEGORIES),
   amountCents: positiveCents,
   dueDate: dateOnly,
@@ -38,6 +40,9 @@ export interface Payable {
   id: number;
   description: string;
   supplier: string | null;
+  supplierId: number | null;
+  /** Pedido de compra que gerou a conta (recebimento de mercadoria). */
+  purchaseOrderId: number | null;
   category: (typeof PAYABLE_CATEGORIES)[number];
   amountCents: number;
   dueDate: string;
@@ -90,29 +95,45 @@ export class PayablesService {
     return toPayable(row);
   }
 
-  create(input: z.input<typeof createPayableSchema>): Payable {
+  create(input: z.input<typeof createPayableSchema>, refs: { purchaseOrderId?: number } = {}): Payable {
     const d = createPayableSchema.parse(input);
+    const supplier = d.supplierId ? this.supplierName(d.supplierId) : (d.supplier ?? null);
     const now = nowIso();
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO payables (description, supplier, category, amount_cents, due_date, notes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO payables (description, supplier, supplier_id, purchase_order_id, category, amount_cents, due_date, notes,
+           created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(d.description, d.supplier ?? null, d.category, d.amountCents, d.dueDate, d.notes ?? null, now, now);
+      .run(
+        d.description,
+        supplier,
+        d.supplierId ?? null,
+        refs.purchaseOrderId ?? null,
+        d.category,
+        d.amountCents,
+        d.dueDate,
+        d.notes ?? null,
+        now,
+        now,
+      );
     return this.get(Number(lastInsertRowid));
   }
 
   update(id: number, input: z.input<typeof updatePayableSchema>): Payable {
     const d = updatePayableSchema.parse(input);
     const current = this.assertPending(id);
+    const supplierId = d.supplierId ?? current.supplierId;
     this.db
       .prepare(
-        `UPDATE payables SET description = ?, supplier = ?, category = ?, amount_cents = ?, due_date = ?, notes = ?, updated_at = ?
+        `UPDATE payables SET description = ?, supplier = ?, supplier_id = ?, category = ?, amount_cents = ?, due_date = ?,
+           notes = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
         d.description ?? current.description,
-        d.supplier ?? current.supplier,
+        d.supplierId ? this.supplierName(d.supplierId) : (d.supplier ?? current.supplier),
+        supplierId,
         d.category ?? current.category,
         d.amountCents ?? current.amountCents,
         d.dueDate ?? current.dueDate,
@@ -136,6 +157,12 @@ export class PayablesService {
     return this.get(id);
   }
 
+  private supplierName(supplierId: number): string {
+    const row = this.db.prepare("SELECT name FROM suppliers WHERE id = ?").get(supplierId) as Row | undefined;
+    if (!row) throw new NotFoundError("Fornecedor", supplierId);
+    return row.name;
+  }
+
   private assertPending(id: number): Payable {
     const p = this.get(id);
     if (p.status !== "pendente") throw new ConflictError(`Conta a pagar ${id} está "${p.status}"`);
@@ -148,6 +175,8 @@ function toPayable(r: Row): Payable {
     id: r.id,
     description: r.description,
     supplier: r.supplier,
+    supplierId: r.supplier_id,
+    purchaseOrderId: r.purchase_order_id,
     category: r.category,
     amountCents: r.amount_cents,
     dueDate: r.due_date,

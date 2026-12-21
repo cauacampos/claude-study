@@ -20,3 +20,41 @@ test("API HTTP: cria insumo, valida dados e trata 404/409", async () => {
     api.close();
   }
 });
+
+test("API HTTP: compras — cozinha recebe, garçom não acessa, texto para o fornecedor", async () => {
+  const api = await startApi();
+  try {
+    const dono = await api.as("dono");
+    const cozinha = await api.as("cozinha");
+    const garcom = await api.as("garcom");
+    const ing = await dono.post("/ingredients", {
+      name: "Farinha",
+      unit: "kg",
+      minStock: 5,
+      units: [{ name: "saco", factor: 25 }],
+      purchaseUnit: "saco",
+    });
+    assert.equal(ing.status, 201);
+    const sup = await dono.post("/suppliers", { name: "Moinho Sul", document: "12.345.678/0001-90", paymentTermDays: 7 });
+    assert.equal(sup.body.document, "12345678000190");
+
+    const list = await cozinha.get("/purchases/shopping-list");
+    assert.equal(list.body.groups[0].items[0].suggestedQuantity, 1); // precisa 10 kg -> 1 saco
+    assert.equal((await garcom.get("/purchases/shopping-list")).status, 403);
+
+    const po = await dono.post("/purchases", {
+      supplierId: sup.body.id,
+      items: [{ ingredientId: ing.body.id, quantity: 2, unitPriceCents: 9000 }],
+    });
+    assert.equal(po.status, 201);
+    const msg = await dono.get(`/purchases/${po.body.id}/message`);
+    assert.match(msg.text, /- 2 saco de Farinha/);
+
+    assert.equal((await cozinha.post(`/purchases/${po.body.id}/cancel`, { reason: "x" })).status, 403);
+    const received = await cozinha.post(`/purchases/${po.body.id}/receive`, {});
+    assert.equal(received.status, 200);
+    assert.equal((await dono.get(`/ingredients/${ing.body.id}`)).body.stockQuantity, 50);
+  } finally {
+    api.close();
+  }
+});

@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -58,18 +58,65 @@ CREATE TABLE IF NOT EXISTS customers (
 );
 
 -- ---------------------------------------------------------------------------
+-- FORNECEDORES
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS suppliers (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  name               TEXT    NOT NULL UNIQUE,
+  document           TEXT,              -- CNPJ/CPF, só dígitos
+  contact_name       TEXT,
+  phone              TEXT,
+  email              TEXT,
+  payment_term_days  INTEGER NOT NULL DEFAULT 0, -- prazo de pagamento (vencimento = recebimento + prazo)
+  lead_time_days     INTEGER NOT NULL DEFAULT 1, -- dias entre pedir e receber
+  notes              TEXT,
+  active             INTEGER NOT NULL DEFAULT 1,
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT    NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
 -- INSUMOS (estoque)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ingredients (
-  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-  name                TEXT    NOT NULL UNIQUE,
-  unit                TEXT    NOT NULL CHECK (unit IN ('kg','g','l','ml','un')),
-  stock_quantity      REAL    NOT NULL DEFAULT 0,
-  min_stock           REAL    NOT NULL DEFAULT 0,
-  cost_per_unit_cents INTEGER NOT NULL DEFAULT 0,
-  active              INTEGER NOT NULL DEFAULT 1,
-  created_at          TEXT    NOT NULL,
-  updated_at          TEXT    NOT NULL
+  id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+  name                  TEXT    NOT NULL UNIQUE,
+  unit                  TEXT    NOT NULL CHECK (unit IN ('kg','g','l','ml','un')), -- unidade de estoque
+  stock_quantity        REAL    NOT NULL DEFAULT 0,
+  min_stock             REAL    NOT NULL DEFAULT 0, -- ponto de pedido
+  max_stock             REAL,                       -- estoque ideal (até onde a lista de compras repõe)
+  cost_per_unit_cents   INTEGER NOT NULL DEFAULT 0, -- custo por unidade de estoque
+  preferred_supplier_id INTEGER REFERENCES suppliers(id),
+  purchase_unit         TEXT,                       -- unidade em que costuma ser comprado (ex.: caixa)
+  active                INTEGER NOT NULL DEFAULT 1,
+  created_at            TEXT    NOT NULL,
+  updated_at            TEXT    NOT NULL
+);
+
+-- Unidades de compra de cada insumo e quanto valem na unidade de estoque.
+-- Ex.: Queijo (estoque em kg) -> "caixa" = 5 (kg); Refrigerante (un) -> "fardo" = 12.
+-- kg<->g e l<->ml já são convertidos automaticamente, sem cadastro.
+CREATE TABLE IF NOT EXISTS ingredient_units (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  ingredient_id  INTEGER NOT NULL REFERENCES ingredients(id),
+  name           TEXT    NOT NULL,
+  factor         REAL    NOT NULL CHECK (factor > 0),
+  UNIQUE (ingredient_id, name)
+);
+
+-- Lotes: cada entrada vira um lote, com validade opcional. As saídas e o
+-- consumo tiram primeiro do lote que vence antes (PVPS / FEFO).
+CREATE TABLE IF NOT EXISTS ingredient_batches (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  ingredient_id     INTEGER NOT NULL REFERENCES ingredients(id),
+  code              TEXT,              -- lote do fabricante
+  quantity          REAL    NOT NULL,  -- quantidade que entrou (unidade de estoque)
+  remaining         REAL    NOT NULL,  -- quanto ainda resta do lote
+  expires_at        TEXT,              -- YYYY-MM-DD
+  unit_cost_cents   INTEGER NOT NULL DEFAULT 0,
+  purchase_order_id INTEGER REFERENCES purchase_orders(id),
+  received_at       TEXT    NOT NULL,
+  discarded_at      TEXT
 );
 
 -- Histórico de toda alteração de estoque (auditoria).
@@ -80,6 +127,8 @@ CREATE TABLE IF NOT EXISTS ingredient_movements (
   quantity       REAL    NOT NULL, -- variação aplicada ao estoque (positiva ou negativa)
   reason         TEXT,
   order_id       INTEGER REFERENCES orders(id),
+  purchase_order_id INTEGER REFERENCES purchase_orders(id),
+  batch_id       INTEGER REFERENCES ingredient_batches(id), -- lote de origem (entrada/descarte)
   created_at     TEXT    NOT NULL
 );
 
@@ -226,10 +275,48 @@ CREATE TABLE IF NOT EXISTS order_items (
 -- ---------------------------------------------------------------------------
 -- FINANCEIRO
 -- ---------------------------------------------------------------------------
+-- ---------------------------------------------------------------------------
+-- COMPRAS
+-- ---------------------------------------------------------------------------
+-- rascunho -> enviado -> recebido  (ou cancelado antes de receber)
+CREATE TABLE IF NOT EXISTS purchase_orders (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  supplier_id     INTEGER NOT NULL REFERENCES suppliers(id),
+  status          TEXT    NOT NULL DEFAULT 'rascunho'
+                  CHECK (status IN ('rascunho','enviado','recebido','cancelado')),
+  expected_date   TEXT,             -- previsão de entrega (YYYY-MM-DD)
+  invoice_number  TEXT,             -- número da nota fiscal do fornecedor
+  notes           TEXT,
+  payable_id      INTEGER REFERENCES payables(id),
+  cancel_reason   TEXT,
+  created_by      INTEGER REFERENCES users(id),
+  created_at      TEXT    NOT NULL,
+  updated_at      TEXT    NOT NULL,
+  sent_at         TEXT,
+  received_at     TEXT,
+  canceled_at     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS purchase_order_items (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  purchase_order_id  INTEGER NOT NULL REFERENCES purchase_orders(id),
+  ingredient_id      INTEGER NOT NULL REFERENCES ingredients(id),
+  quantity           REAL    NOT NULL CHECK (quantity > 0), -- na unidade da compra
+  unit               TEXT    NOT NULL,                      -- unidade da compra (kg, caixa, fardo...)
+  factor             REAL    NOT NULL,                      -- quanto 1 unidade da compra vale no estoque
+  unit_price_cents   INTEGER NOT NULL CHECK (unit_price_cents >= 0), -- preço por unidade da compra
+  received_quantity  REAL,                                  -- preenchido no recebimento
+  received_price_cents INTEGER,
+  expires_at         TEXT,
+  batch_code         TEXT
+);
+
 CREATE TABLE IF NOT EXISTS payables (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   description   TEXT    NOT NULL,
   supplier      TEXT,
+  supplier_id   INTEGER REFERENCES suppliers(id),
+  purchase_order_id INTEGER REFERENCES purchase_orders(id),
   category      TEXT    NOT NULL
                 CHECK (category IN ('fornecedor','aluguel','energia','agua','gas','salario','imposto','manutencao','outros')),
   amount_cents  INTEGER NOT NULL CHECK (amount_cents > 0),
@@ -268,5 +355,7 @@ CREATE INDEX IF NOT EXISTS idx_order_items_order   ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_status  ON order_items(status);
 CREATE INDEX IF NOT EXISTS idx_movements_ingredient ON ingredient_movements(ingredient_id);
 CREATE INDEX IF NOT EXISTS idx_payables_due        ON payables(status, due_date);
+CREATE INDEX IF NOT EXISTS idx_batches_fefo        ON ingredient_batches(ingredient_id, remaining, expires_at);
+CREATE INDEX IF NOT EXISTS idx_po_items            ON purchase_order_items(purchase_order_id);
 CREATE INDEX IF NOT EXISTS idx_receivables_due     ON receivables(status, due_date);
 `;
