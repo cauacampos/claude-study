@@ -46,6 +46,7 @@ export function KitchenPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [sound, setSound] = useState(() => localStorage.getItem(SOUND_KEY) === "1");
   const audio = useRef<AudioContext | null>(null);
+  const soundBtn = useRef<HTMLButtonElement>(null);
   const seen = useRef<Set<string> | null>(null);
 
   const sectors = useMemo(() => {
@@ -105,7 +106,9 @@ export function KitchenPage() {
       return;
     }
     const check = () => setSoundBlocked(audio.current?.state !== "running");
-    const unlock = () => {
+    const unlock = (e: Event) => {
+      // O toque no próprio botão de som é tratado pelo toggleSound (senão ele desligaria o som).
+      if (soundBtn.current?.contains(e.target as Node)) return;
       if (audio.current?.state === "running") return;
       audio.current ??= new AudioContext();
       void audio.current.resume().then(check);
@@ -189,7 +192,7 @@ export function KitchenPage() {
               <RefreshCw size={14} aria-hidden /> {updatedAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
             </span>
           )}
-          <button type="button" className="btn btn--small" aria-pressed={sound} onClick={toggleSound}>
+          <button ref={soundBtn} type="button" className="btn btn--small" aria-pressed={sound} onClick={toggleSound}>
             {sound ? <Bell size={16} aria-hidden /> : <BellOff size={16} aria-hidden />}
             {sound ? (soundBlocked ? "Toque para ativar o som" : "Som ligado") : "Ligar som"}
           </button>
@@ -283,7 +286,7 @@ function TicketCard({
           <p className="kds-ticket__meta">
             Pedido #{t.orderId}
             {t.sendBatch && t.sendBatch > 1 ? ` · envio ${t.sendBatch}` : ""}
-            {t.partial ? (t.stage === "pronto" ? " · parte do pedido" : " · parte já pronta") : ""}
+            {t.partial ? " · parte do pedido" : ""}
           </p>
         </div>
         <span className={`kds-ticket__timer kds-ticket__timer--${late}`} title={t.stage === "pronto" ? "Esperando o garçom" : "Desde o envio"}>
