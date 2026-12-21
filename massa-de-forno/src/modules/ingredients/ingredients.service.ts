@@ -117,6 +117,8 @@ export interface IngredientMovement {
   orderId: number | null;
   purchaseOrderId: number | null;
   batchId: number | null;
+  /** Valor da movimentação ao custo dos lotes (negativo nas saídas). Base do CMV real. */
+  costCents: number;
   createdAt: string;
 }
 
@@ -161,6 +163,7 @@ function toMovement(r: Row): IngredientMovement {
     orderId: r.order_id,
     purchaseOrderId: r.purchase_order_id,
     batchId: r.batch_id,
+    costCents: r.cost_cents,
     createdAt: r.created_at,
   };
 }
@@ -387,7 +390,9 @@ export class IngredientsService {
         case "ajuste": {
           const delta = roundQty(quantity - ingredient.stockQuantity);
           if (delta >= 0) {
-            movementId = this.insertMovement(id, "ajuste", delta, data.reason ?? "Inventário", {});
+            movementId = this.insertMovement(id, "ajuste", delta, data.reason ?? "Inventário", {
+              costCents: Math.round(delta * ingredient.costPerUnitCents),
+            });
             if (delta > 0) this.createBatch(id, { quantity: delta, unitCostCents: ingredient.costPerUnitCents }, null);
           } else {
             movementId = this.withdraw(id, "ajuste", -delta, data.reason ?? "Inventário", null);
@@ -419,6 +424,7 @@ export class IngredientsService {
       const movementId = this.insertMovement(id, "entrada", quantity, input.reason, {
         purchaseOrderId: input.purchaseOrderId ?? null,
         batchId,
+        costCents: Math.round(quantity * input.unitCostCents),
       });
       if (input.updateCost ?? true) {
         // custo do insumo = preço da última compra
@@ -481,7 +487,10 @@ export class IngredientsService {
       this.db
         .prepare("UPDATE ingredient_batches SET remaining = 0, discarded_at = ? WHERE id = ?")
         .run(nowIso(), batchId);
-      this.insertMovement(batch.ingredientId, "saida", -batch.remaining, reason, { batchId });
+      this.insertMovement(batch.ingredientId, "saida", -batch.remaining, reason, {
+        batchId,
+        costCents: -Math.round(batch.remaining * batch.unitCostCents),
+      });
       return this.getBatch(batchId);
     });
   }
@@ -518,18 +527,27 @@ export class IngredientsService {
   /** Tira do estoque e dos lotes, primeiro do que vence antes (FEFO). */
   private withdraw(id: number, type: MovementType, quantity: number, reason: string | null, orderId: number | null): number {
     let left = roundQty(quantity);
+    let cost = 0;
     const batches = this.db
-      .prepare(`SELECT id, remaining FROM ingredient_batches WHERE ingredient_id = ? AND remaining > 0 ${FEFO_ORDER}`)
+      .prepare(
+        `SELECT id, remaining, unit_cost_cents FROM ingredient_batches WHERE ingredient_id = ? AND remaining > 0 ${FEFO_ORDER}`,
+      )
       .all(id) as Row[];
     const update = this.db.prepare("UPDATE ingredient_batches SET remaining = ? WHERE id = ?");
     for (const b of batches) {
       if (left <= 0) break;
       const take = Math.min(left, b.remaining);
       update.run(roundQty(b.remaining - take), b.id);
+      cost += take * b.unit_cost_cents;
       left = roundQty(left - take);
     }
-    // Se os lotes não cobrem (estoque sem lote ou saldo negativo), o estoque baixa assim mesmo.
-    return this.insertMovement(id, type, -roundQty(quantity), reason, { orderId });
+    // Se os lotes não cobrem (estoque sem lote ou saldo negativo), o estoque baixa assim mesmo,
+    // e o que faltou é custeado pelo custo atual do insumo.
+    if (left > 0) {
+      const current = this.db.prepare("SELECT cost_per_unit_cents FROM ingredients WHERE id = ?").get(id) as Row;
+      cost += left * current.cost_per_unit_cents;
+    }
+    return this.insertMovement(id, type, -roundQty(quantity), reason, { orderId, costCents: -Math.round(cost) });
   }
 
   private insertMovement(
@@ -537,7 +555,7 @@ export class IngredientsService {
     type: MovementType,
     delta: number,
     reason: string | null,
-    refs: { orderId?: number | null; purchaseOrderId?: number | null; batchId?: number | null },
+    refs: { orderId?: number | null; purchaseOrderId?: number | null; batchId?: number | null; costCents?: number },
   ): number {
     const now = nowIso();
     const current = this.db.prepare("SELECT stock_quantity FROM ingredients WHERE id = ?").get(ingredientId) as Row;
@@ -546,10 +564,21 @@ export class IngredientsService {
       .run(roundQty(current.stock_quantity + delta), now, ingredientId);
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO ingredient_movements (ingredient_id, type, quantity, reason, order_id, purchase_order_id, batch_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ingredient_movements (ingredient_id, type, quantity, reason, order_id, purchase_order_id, batch_id,
+           cost_cents, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(ingredientId, type, delta, reason, refs.orderId ?? null, refs.purchaseOrderId ?? null, refs.batchId ?? null, now);
+      .run(
+        ingredientId,
+        type,
+        delta,
+        reason,
+        refs.orderId ?? null,
+        refs.purchaseOrderId ?? null,
+        refs.batchId ?? null,
+        refs.costCents ?? 0,
+        now,
+      );
     return Number(lastInsertRowid);
   }
 

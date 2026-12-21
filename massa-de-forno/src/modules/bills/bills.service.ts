@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { LoyaltyReward, LoyaltyService } from "../loyalty/loyalty.service.js";
 import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { formatLocalDateTime, nowIso } from "../../shared/dates.js";
@@ -137,6 +138,7 @@ export class BillsService {
       orders: OrdersService;
       receivables: ReceivablesService;
       customers: CustomersService;
+      loyalty: LoyaltyService;
     },
   ) {}
 
@@ -279,7 +281,10 @@ export class BillsService {
    * - Se não há nada a pagar (todos os pedidos cancelados), a conta é cancelada
    *   e a mesa liberada sem pagamento.
    */
-  close(id: number, input: z.input<typeof closeBillSchema>): { bill: Bill; receivables: Receivable[] } {
+  close(
+    id: number,
+    input: z.input<typeof closeBillSchema>,
+  ): { bill: Bill; receivables: Receivable[]; loyaltyReward: LoyaltyReward | null } {
     const d = closeBillSchema.parse(input);
     return transaction(this.db, () => {
       let bill = this.assertOpen(id);
@@ -320,7 +325,11 @@ export class BillsService {
         .prepare("UPDATE table_bills SET status = ?, closed_at = ? WHERE id = ?")
         .run(nothingToPay ? "cancelada" : "paga", now, id);
       for (const t of bill.tables) this.deps.tables.writeStatus(t.id, "livre");
-      return { bill: this.get(id), receivables };
+      // Fidelidade: a conta paga de um cliente cadastrado ganha um carimbo
+      const loyaltyReward = nothingToPay
+        ? null
+        : this.deps.loyalty.registerSale({ customerId: bill.customerId, billId: id, totalCents: bill.totals.totalCents });
+      return { bill: this.get(id), receivables, loyaltyReward };
     });
   }
 

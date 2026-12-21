@@ -27,6 +27,11 @@ API de gestão de restaurante — Node 22 + TypeScript (tsx), Express 5, Zod, `n
 - Financeiro: formas de pagamento são uma tabela (`payment_methods`, com taxa e prazo); todo
   pagamento passa por `ReceivablesService.createFromSale`, que exige caixa aberto (`CashService`).
   Nos testes, `setup()` já abre um caixa.
+- Relatórios (`ReportsService`) filtram pela data local (`localParts`, fuso `APP_TIMEZONE`);
+  "venda" = conta de mesa paga ou pedido de balcão/delivery pago. Movimentações de estoque
+  guardam `cost_cents` (base do CMV real).
+- Fidelidade: `LoyaltyService.registerSale` é chamado ao pagar (pedido e conta da mesa);
+  resgate em `OrdersService.redeemReward` (item a preço 0).
 - Mudou tabela? Aumente `SCHEMA_VERSION` em `src/db/schema.ts` (bancos antigos pedem `npm run seed`).
 - Ao mudar uma regra, atualize o teste em `test/` e a seção correspondente do README.
 - Sem interface visual por enquanto (o usuário vai planejar o fluxo de telas).

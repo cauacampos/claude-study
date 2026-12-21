@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS ingredient_movements (
   order_id       INTEGER REFERENCES orders(id),
   purchase_order_id INTEGER REFERENCES purchase_orders(id),
   batch_id       INTEGER REFERENCES ingredient_batches(id), -- lote de origem (entrada/descarte)
+  cost_cents     INTEGER NOT NULL DEFAULT 0, -- valor da movimentação ao custo dos lotes (negativo nas saídas)
   created_at     TEXT    NOT NULL
 );
 
@@ -275,6 +276,42 @@ CREATE TABLE IF NOT EXISTS order_items (
 -- ---------------------------------------------------------------------------
 -- FINANCEIRO
 -- ---------------------------------------------------------------------------
+-- ---------------------------------------------------------------------------
+-- FIDELIDADE (cartão carimbo: a cada N compras, um prêmio)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS loyalty_settings (
+  id                 INTEGER PRIMARY KEY CHECK (id = 1), -- uma linha só
+  active             INTEGER NOT NULL DEFAULT 0,
+  stamps_required    INTEGER NOT NULL DEFAULT 10 CHECK (stamps_required BETWEEN 2 AND 50),
+  min_purchase_cents INTEGER NOT NULL DEFAULT 0, -- valor mínimo da compra para ganhar carimbo
+  reward_product_id  INTEGER REFERENCES products(id), -- o que o cliente ganha
+  reward_valid_days  INTEGER, -- prêmio vence N dias depois de liberado (NULL = não vence)
+  updated_at         TEXT    NOT NULL
+);
+INSERT OR IGNORE INTO loyalty_settings (id, updated_at) VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+
+CREATE TABLE IF NOT EXISTS loyalty_rewards (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id    INTEGER NOT NULL REFERENCES customers(id),
+  product_id     INTEGER NOT NULL REFERENCES products(id),
+  status         TEXT    NOT NULL DEFAULT 'disponivel' CHECK (status IN ('disponivel','resgatado')),
+  expires_at     TEXT,  -- YYYY-MM-DD
+  order_id       INTEGER REFERENCES orders(id),      -- pedido em que foi resgatado
+  order_item_id  INTEGER REFERENCES order_items(id),
+  created_at     TEXT    NOT NULL,
+  redeemed_at    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS loyalty_stamps (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id  INTEGER NOT NULL REFERENCES customers(id),
+  order_id     INTEGER REFERENCES orders(id),      -- venda de balcão/delivery
+  bill_id      INTEGER REFERENCES table_bills(id), -- conta de mesa
+  amount_cents INTEGER NOT NULL,
+  reward_id    INTEGER REFERENCES loyalty_rewards(id), -- preenchido quando o cartão completa
+  created_at   TEXT    NOT NULL
+);
+
 -- ---------------------------------------------------------------------------
 -- COMPRAS
 -- ---------------------------------------------------------------------------

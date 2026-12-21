@@ -40,6 +40,11 @@ export function ordersRoutes(service: OrdersService): Router {
     res.json(service.send(idParam.parse(req.params.id)));
   });
   // Garçom serve o que está pronto
+  // Resgate de prêmio de fidelidade: { "rewardId": 3 }
+  r.post("/:id/redeem", allow(FLOOR), (req, res) => {
+    const { rewardId } = z.object({ rewardId: z.number().int().positive() }).parse(req.body);
+    res.json(service.redeemReward(idParam.parse(req.params.id), rewardId));
+  });
   r.post("/:id/deliver", allow(FLOOR), (req, res) => {
     res.json(service.deliver(idParam.parse(req.params.id)));
   });

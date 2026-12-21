@@ -18,8 +18,8 @@ const SEED_PASSWORD = "massa123";
 transaction(db, () => {
   const dono = s.users.setup({ name: "Dono", username: "dono", password: SEED_PASSWORD, role: "dono" });
   s.users.create({ name: "Gerente", username: "gerente", password: SEED_PASSWORD, role: "gerente" }, dono);
-  s.users.create({ name: "Caixa", username: "caixa", password: SEED_PASSWORD, role: "caixa" }, dono);
-  s.users.create({ name: "Garçom João", username: "joao", password: SEED_PASSWORD, role: "garcom" }, dono);
+  const caixa = s.users.create({ name: "Caixa", username: "caixa", password: SEED_PASSWORD, role: "caixa" }, dono);
+  const joao = s.users.create({ name: "Garçom João", username: "joao", password: SEED_PASSWORD, role: "garcom" }, dono);
   s.users.create({ name: "Cozinha", username: "cozinha", password: SEED_PASSWORD, role: "cozinha" }, dono);
 
   // Insumos: [nome, unidade, estoque, mínimo, custo por unidade em centavos]
@@ -29,7 +29,7 @@ transaction(db, () => {
     ["Massa de lasanha", "kg", 8, 3, 1800],
     ["Queijo muçarela", "kg", 10, 4, 4500],
     ["Presunto", "kg", 5, 2, 3800],
-    ["Carne moída", "kg", 12, 5, 4200],
+    ["Carne moída", "kg", 4, 5, 4200], // abaixo do mínimo: aparece na lista de compras
     ["Molho de tomate", "l", 15, 5, 900],
     ["Molho branco", "l", 6, 3, 1500],
     ["Frango desfiado", "kg", 6, 3, 2800],
@@ -86,8 +86,6 @@ transaction(db, () => {
     expiresAt: addDays(t, 2),
     batchCode: "FR-77",
   });
-  // Carne abaixo do mínimo: aparece na lista de compras
-  s.ingredients.addMovement(i("Carne moída"), { type: "ajuste", quantity: 4, reason: "Inventário" });
 
   const bolonhesa = s.products.create({
     name: "Lasanha à Bolonhesa",
@@ -150,7 +148,12 @@ transaction(db, () => {
     ],
   });
 
-  s.customers.create({ name: "Ana Souza", phone: "11999990000", address: "Rua das Flores, 10", addressNotes: "apto 12" });
+  const ana = s.customers.create({
+    name: "Ana Souza",
+    phone: "11999990000",
+    address: "Rua das Flores, 10",
+    addressNotes: "apto 12",
+  });
   s.customers.create({ name: "Carlos Lima", phone: "11988887777", address: "Av. Brasil, 500" });
 
   for (let n = 1; n <= 8; n++) s.tables.create({ number: n, seats: n <= 4 ? 4 : 2 });
@@ -170,6 +173,46 @@ transaction(db, () => {
     amountCents: 62000,
     dueDate: addDays(t, -2), // já vencida, para ver o filtro "vencida"
   });
+
+  // Fidelidade: a cada 10 compras de R$ 30,00 ou mais, um refrigerante grátis (vale 60 dias)
+  s.loyalty.updateSettings({
+    active: true,
+    stampsRequired: 10,
+    minPurchaseCents: 3000,
+    rewardProductId: refri.id,
+    rewardValidDays: 60,
+  });
+
+  // Um turno de exemplo já fechado, para os relatórios terem dados:
+  // uma mesa do João e um delivery da Ana.
+  s.cash.open({ openingCents: 20000 }, caixa.id);
+  const mesa = s.orders.create(
+    {
+      type: "mesa",
+      tableId: 1,
+      send: true,
+      items: [
+        { productId: bolonhesa.id, quantity: 2 },
+        { productId: refri.id, quantity: 2 },
+      ],
+    },
+    joao.id,
+  );
+  for (let k = 0; k < 3; k++) s.orders.advance(mesa.id); // em preparo -> pronto -> entregue
+  const conta = s.bills.get(mesa.billId!);
+  s.bills.close(conta.id, {
+    payments: [
+      { method: "cartao_credito", amountCents: 6000 },
+      { method: "dinheiro", amountCents: conta.totals.totalCents - 6000 },
+    ],
+  });
+  const delivery = s.orders.create(
+    { type: "delivery", customerId: ana.id, deliveryFeeCents: 800, items: [{ productId: frango.id }] },
+    caixa.id,
+  );
+  s.orders.close(delivery.id, { payments: [{ method: "pix", amountCents: delivery.totals.totalCents }] });
+  const turno = s.cash.current()!;
+  s.cash.close({ countedCents: turno.totals.expectedCashCents }, caixa.id);
 });
 
 console.log(`Banco populado em ${DB_PATH}`);

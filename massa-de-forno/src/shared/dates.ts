@@ -3,9 +3,9 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-/** Data de hoje (fuso local) no formato YYYY-MM-DD. */
+/** Data de hoje no fuso do restaurante (APP_TIMEZONE), no formato YYYY-MM-DD. */
 export function today(): string {
-  return toDateOnly(new Date());
+  return localParts(nowIso()).date;
 }
 
 export function toDateOnly(date: Date): string {
@@ -35,4 +35,28 @@ export function formatLocalDateTime(iso: string): string {
 /** Minutos inteiros entre dois instantes ISO (b padrão = agora). */
 export function minutesBetween(a: string, b: string = nowIso()): number {
   return Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60_000));
+}
+
+const partsFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: APP_TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  hourCycle: "h23",
+  weekday: "short",
+});
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/**
+ * Data, hora e dia da semana de um instante no fuso do restaurante.
+ * Ex.: 2026-12-22T01:30Z em São Paulo -> { date: "2026-12-21", hour: 22, weekday: 1 (segunda) }.
+ */
+export function localParts(iso: string): { date: string; hour: number; weekday: number } {
+  const p = Object.fromEntries(partsFormatter.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return {
+    date: `${p.year}-${p.month}-${p.day}`,
+    hour: Number(p.hour),
+    weekday: WEEKDAYS.indexOf(p.weekday!),
+  };
 }

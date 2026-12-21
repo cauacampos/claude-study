@@ -4,6 +4,7 @@ import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { formatLocalDateTime, minutesBetween, nowIso } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
 import type { IngredientsService } from "../ingredients/ingredients.service.js";
+import type { LoyaltyReward, LoyaltyService } from "../loyalty/loyalty.service.js";
 import type { ProductsService } from "../products/products.service.js";
 import type { TablesService } from "../tables/tables.service.js";
 import type { CustomersService } from "../customers/customers.service.js";
@@ -277,6 +278,7 @@ export class OrdersService {
       tables: TablesService;
       receivables: ReceivablesService;
       customers: CustomersService;
+      loyalty: LoyaltyService;
     },
   ) {}
 
@@ -419,6 +421,7 @@ export class OrdersService {
       if (item.status !== "pendente") {
         throw new ConflictError("Item já foi para a cozinha; não pode ser removido (um gerente pode cancelá-lo)");
       }
+      this.deps.loyalty.releaseByItem(itemId); // se era um prêmio de fidelidade, ele volta
       this.db.prepare("DELETE FROM order_items WHERE id = ? OR parent_item_id = ?").run(itemId, itemId);
       this.recalcStatus(orderId);
       return this.get(orderId);
@@ -513,6 +516,7 @@ export class OrdersService {
            WHERE (id = ? OR parent_item_id = ?) AND status != 'cancelado'`,
         )
         .run(reason, now, itemId, itemId);
+      this.deps.loyalty.releaseByItem(itemId);
       this.recalcStatus(orderId);
       return this.get(orderId);
     });
@@ -523,7 +527,10 @@ export class OrdersService {
    * pagamentos somam o total, envia à cozinha o que estiver pendente e gera as
    * contas a receber. Pedidos de mesa são pagos pela conta da mesa (BillsService).
    */
-  close(orderId: number, input: z.input<typeof closeOrderSchema>): { order: Order; receivables: Receivable[] } {
+  close(
+    orderId: number,
+    input: z.input<typeof closeOrderSchema>,
+  ): { order: Order; receivables: Receivable[]; loyaltyReward: LoyaltyReward | null } {
     const d = closeOrderSchema.parse(input);
     return transaction(this.db, () => {
       let o = this.assertActive(orderId);
@@ -559,7 +566,37 @@ export class OrdersService {
           dueDate: p.dueDate,
         }),
       );
-      return { order: this.get(orderId), receivables };
+      // Fidelidade: compra paga de cliente cadastrado ganha carimbo
+      const reward = this.deps.loyalty.registerSale({ customerId: o.customerId, orderId, totalCents: o.totals.totalCents });
+      return { order: this.get(orderId), receivables, loyaltyReward: reward };
+    });
+  }
+
+  /**
+   * Resgata um prêmio de fidelidade: o produto-prêmio entra no pedido a preço
+   * zero. O pedido precisa ser do cliente dono do prêmio (no pedido ou na
+   * conta da mesa). Se o item for removido/cancelado, o prêmio volta.
+   */
+  redeemReward(orderId: number, rewardId: number): Order {
+    return transaction(this.db, () => {
+      const o = this.assertActive(orderId);
+      let customerId = o.customerId;
+      if (!customerId && o.billId) {
+        const bill = this.db.prepare("SELECT customer_id FROM table_bills WHERE id = ?").get(o.billId) as Row;
+        customerId = bill.customer_id;
+      }
+      if (!customerId) throw new AppError("Identifique o cliente no pedido (ou na conta da mesa) para resgatar o prêmio");
+      const reward = this.deps.loyalty.assertRedeemable(rewardId, customerId);
+      const itemId = this.insertItem(orderId, {
+        productId: reward.productId,
+        quantity: 1,
+        notes: "Prêmio fidelidade",
+        choices: [],
+      });
+      this.db.prepare("UPDATE order_items SET unit_price_cents = 0 WHERE id = ?").run(itemId);
+      this.deps.loyalty.markRedeemed(rewardId, orderId, itemId);
+      this.recalcStatus(orderId);
+      return this.get(orderId);
     });
   }
 
@@ -581,6 +618,7 @@ export class OrdersService {
       this.db
         .prepare("UPDATE orders SET status = 'cancelado', cancel_reason = ?, closed_at = ?, updated_at = ? WHERE id = ?")
         .run(reason, now, now, orderId);
+      this.deps.loyalty.releaseByOrder(orderId);
       return this.get(orderId);
     });
   }
@@ -721,7 +759,7 @@ export class OrdersService {
   // -------------------------------------------------------------------------
 
   /** Insere um item; se for combo, valida as escolhas e cria os itens filhos. */
-  private insertItem(orderId: number, item: z.infer<typeof orderItemSchema>): void {
+  private insertItem(orderId: number, item: z.infer<typeof orderItemSchema>): number {
     const product = this.deps.products.get(item.productId);
     if (!product.active) throw new AppError(`Produto "${product.name}" está fora do cardápio`);
     if (product.kind === "simples" && item.choices.length) {
@@ -767,6 +805,7 @@ export class OrdersService {
     for (const c of children) {
       insert.run(orderId, c.productId, parentId, c.groupId, c.quantity, 0, c.notes, now);
     }
+    return parentId;
   }
 
   /** Envia itens pendentes (folhas) para a fila; devolve o nº do envio, ou null se não havia nada. */

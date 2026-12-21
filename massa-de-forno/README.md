@@ -102,7 +102,8 @@ src/
     receivables/       # contas a receber
     payment-methods/   # formas de pagamento (taxa, prazo)
     cash/              # caixa: abertura, sangria, suprimento, fechamento
-    reports/           # resumo do período
+    loyalty/           # fidelidade (cartão carimbo)
+    reports/           # relatórios (resumo, ABC, CMV, DRE, fluxo de caixa...)
 test/                  # testes (banco em memória)
 docs/                  # documentação extra
 ```
@@ -350,6 +351,47 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - Pode apontar um fornecedor cadastrado (`supplierId`). As geradas pelo recebimento de compra
   trazem `purchaseOrderId`.
 
+### Fidelidade (cartão carimbo)
+- Protótipo no formato "a cada N compras, ganhe um prêmio". Configuração em
+  `PUT /loyalty/settings`: ativo, carimbos para completar (`stampsRequired`), valor mínimo da
+  compra (`minPurchaseCents`), produto-prêmio (`rewardProductId`, produto simples) e validade
+  do prêmio em dias (`rewardValidDays`, opcional).
+- **Carimbo**: cada venda paga de um **cliente cadastrado** com valor ≥ mínimo ganha um carimbo:
+  pedido de balcão/delivery com `customerId`, ou conta de mesa com `customerId` (uma conta =
+  um carimbo). Ao completar o cartão, o prêmio é liberado (vem em `loyaltyReward` na resposta
+  do pagamento) e começa um cartão novo.
+- **Resgate**: `POST /orders/:id/redeem {"rewardId":1}` coloca o produto-prêmio no pedido a
+  **preço zero** (vai para a cozinha como qualquer item). O pedido precisa ser do dono do prêmio
+  (no pedido ou na conta da mesa). Se o item for removido/cancelado ou o pedido cancelado, o
+  prêmio volta a ficar disponível. Prêmio vencido não é aceito.
+- `GET /loyalty/customers/:id` mostra o cartão: carimbos, quantos faltam e prêmios disponíveis.
+
+### Relatórios
+- Todos usam o **fuso do restaurante** (`APP_TIMEZONE`, padrão `America/Sao_Paulo`): uma venda
+  fechada às 22h30 conta naquele dia, mesmo que em UTC já seja o dia seguinte.
+- Período por `?from=AAAA-MM-DD&to=AAAA-MM-DD` (padrão: hoje; máximo de um ano). Uma
+  **venda** = uma conta de mesa paga ou um pedido de balcão/delivery pago.
+- Só dono/gerente.
+
+| Relatório | O que mostra |
+|---|---|
+| `/reports/summary` | vendas, faturamento bruto, taxas, líquido, ticket médio, por forma de pagamento e canal; contas pendentes/vencidas; estoque baixo |
+| `/reports/products` | mais e menos vendidos com **curva ABC** (A = produtos que somam os primeiros 80% do faturamento, B = até 95%, C = o resto, incluindo quem não vendeu) |
+| `/reports/cmv` | **CMV real**: custo do que foi consumido (ao custo dos lotes usados) × faturamento de produtos, em % e por insumo |
+| `/reports/sales-by-time` | vendas por **hora** e por **dia da semana**, com média por dia (para escalar equipe) |
+| `/reports/waiters` | por atendente (quem abriu a conta / lançou o pedido): vendas, **ticket médio** e **10% gerados** |
+| `/reports/prep-times` | **tempos de preparo** médios (fila, preparo, total e o pior) por setor e por produto |
+| `/reports/losses` | **perdas**: saídas registradas (quebra, vencimento, descarte de lote) e diferenças de inventário, por insumo e motivo |
+| `/reports/dre` | **DRE simplificado** do mês (`?month=AAAA-MM`): faturamento − taxas − CMV − perdas − despesas = resultado |
+| `/reports/cash-flow` | **fluxo de caixa projetado** dia a dia (`?days=30&openingBalanceCents=`): a receber (líquido) − a pagar, saldo e o dia mais apertado |
+
+Simplificações a saber:
+- O CMV é contado quando a cozinha recebe o pedido (baixa de estoque); o faturamento, quando
+  a venda é paga. Em períodos curtos pode haver diferença de um dia.
+- No DRE, compras de fornecedor não são despesa: viram estoque e entram no CMV quando consumidas.
+  Despesas entram pelo vencimento (competência), estejam pagas ou não.
+- Descontos e taxa de serviço são da venda inteira; na curva ABC conta o preço dos itens.
+
 ## Endpoints
 
 | Método | Rota | O que faz |
@@ -430,6 +472,12 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 | POST | `/cash/close` | fechar com o dinheiro contado |
 | GET | `/cash/sessions` · `/cash/sessions/:id` | histórico de caixas |
 | GET | `/reports/summary?from=&to=` | vendas (conta de mesa paga = 1 venda), financeiro e estoque baixo |
+| GET | `/reports/products` · `/cmv` · `/sales-by-time` · `/waiters` · `/prep-times` · `/losses` | relatórios do período (`?from=&to=`) |
+| GET | `/reports/dre?month=AAAA-MM` | DRE simplificado |
+| GET | `/reports/cash-flow?days=30` | fluxo de caixa projetado |
+| GET/PUT | `/loyalty/settings` | ver / configurar a fidelidade |
+| GET | `/loyalty/customers/:id` | cartão do cliente (carimbos e prêmios) |
+| POST | `/orders/:id/redeem` | resgatar prêmio no pedido (preço zero) |
 
 Erros voltam como `{ "error": "mensagem" }` com status 400 (dados inválidos, com `issues`),
 401 (sem login ou token inválido/expirado), 403 (perfil sem permissão), 404 (não encontrado),
@@ -446,8 +494,9 @@ curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/cash/open -H 'cont
   -d '{"openingCents":20000}'
 ```
 
-Primeiro pedido: 2 lasanhas, já enviadas à cozinha. A conta da mesa abre sozinha e a resposta
-traz as comandas.
+O seed já traz um turno de exemplo fechado (pedidos 1 e 2, conta 1), por isso os números abaixo
+começam em 3. Primeiro pedido: 2 lasanhas, já enviadas à cozinha. A conta da mesa abre sozinha
+e a resposta traz as comandas.
 
 ```bash
 curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders -H 'content-type: application/json' \
@@ -457,16 +506,16 @@ curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders -H 'content
 Comanda em texto, para imprimir:
 
 ```bash
-curl -H "authorization: Bearer $TOKEN" "localhost:3000/orders/1/tickets?format=text"
+curl -H "authorization: Bearer $TOKEN" "localhost:3000/orders/3/tickets?format=text"
 ```
 
 Cozinha: em preparo → pronto → entregue (rode 3 vezes). A mesa continua ocupada.
 
 ```bash
-curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders/1/advance
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders/3/advance
 ```
 
-Os clientes pedem um refrigerante: o pedido 2 entra na mesma conta. Avance-o até entregue
+Os clientes pedem um refrigerante: o pedido 4 entra na mesma conta. Avance-o até entregue
 também (4 vezes: a primeira envia à cozinha).
 
 ```bash
@@ -483,12 +532,13 @@ curl -H "authorization: Bearer $TOKEN" localhost:3000/tables/1/bill
 Pagar a conta (2 × 48,90 + 7,00 + 10% = R$ 115,28). Só aqui a mesa fica livre:
 
 ```bash
-curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/bills/1/close -H 'content-type: application/json' \
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/bills/2/close -H 'content-type: application/json' \
   -d '{"payments":[{"method":"pix","amountCents":11528}]}'
 ```
 
 ```bash
 curl -H "authorization: Bearer $TOKEN" localhost:3000/reports/summary
+curl -H "authorization: Bearer $TOKEN" "localhost:3000/reports/dre?month=2026-12"
 ```
 
 ### Exemplo: pedido delivery
@@ -499,10 +549,10 @@ curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders -H 'content
 ```
 
 O delivery é pago no próprio pedido (use o `id` devolvido na criação; seguindo os exemplos
-acima em um banco recém-criado, é o pedido 3). R$ 45,90 + R$ 8,00 de entrega:
+acima em um banco recém-criado pelo seed, é o pedido 5). R$ 45,90 + R$ 8,00 de entrega:
 
 ```bash
-curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders/3/close -H 'content-type: application/json' \
+curl -H "authorization: Bearer $TOKEN" -X POST localhost:3000/orders/5/close -H 'content-type: application/json' \
   -d '{"payments":[{"method":"dinheiro","amountCents":5390}]}'
 ```
 
