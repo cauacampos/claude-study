@@ -117,6 +117,20 @@ button {
   min-height: 100vh;
 }
 
+.splash--error {
+  display: grid;
+  place-content: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+}
+
+.splash__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
 /* --------------------------------------------------------------------------
    Peças comuns
    -------------------------------------------------------------------------- */

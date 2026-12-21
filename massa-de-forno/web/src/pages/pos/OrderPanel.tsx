@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bike, ChefHat, MessageSquare, Save, ShoppingBag, Trash2, UserRound, UtensilsCrossed, X } from "lucide-react";
+import { Bike, ChefHat, MessageSquare, ShoppingBag, Trash2, UserRound, UtensilsCrossed, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { Customer, OrderType, RestaurantTable } from "../../api/types";
 import { money } from "../../lib/format";
@@ -46,7 +46,8 @@ export function OrderPanel(props: {
   onQuantity: (key: string, n: number) => void;
   onNotes: (key: string, notes: string) => void;
   onClear: () => void;
-  onSubmit: (send: boolean) => void;
+  /** Cria o pedido e já manda para a cozinha. */
+  onSubmit: () => void;
   sending: boolean;
   error: string | null;
   onClose?: () => void;
@@ -268,18 +269,9 @@ export function OrderPanel(props: {
         <div className="pos-panel__buttons">
           <button
             type="button"
-            className="btn"
-            disabled={!!missing || props.sending}
-            onClick={() => props.onSubmit(false)}
-            title="Guarda o pedido sem mandar para a cozinha"
-          >
-            <Save size={16} aria-hidden /> Salvar
-          </button>
-          <button
-            type="button"
             className="btn btn--primary"
             disabled={!!missing || props.sending}
-            onClick={() => props.onSubmit(true)}
+            onClick={props.onSubmit}
           >
             <ChefHat size={18} aria-hidden />
             {props.sending ? "Enviando…" : missing ?? "Enviar para a cozinha"}
@@ -352,7 +344,13 @@ function CustomerField({ form, set }: { form: OrderForm; set: (p: Partial<OrderF
           <input
             value={form.customerName}
             onChange={(e) => {
-              set({ customerName: e.target.value, customerId: null });
+              // Mexeu no nome de um cliente escolhido do cadastro: é outro cliente, então
+              // telefone e endereço dele não valem mais.
+              set(
+                form.customerId
+                  ? { customerName: e.target.value, customerId: null, customerPhone: "", deliveryAddress: "" }
+                  : { customerName: e.target.value },
+              );
               setOpen(true);
             }}
             onFocus={() => setOpen(true)}

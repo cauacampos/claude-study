@@ -48,9 +48,24 @@ export function App() {
 }
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, restoreError, retry, logout } = useAuth();
   const location = useLocation();
   if (loading) return <div className="splash" aria-busy="true" />;
+  if (!user && restoreError) {
+    return (
+      <div className="splash splash--error" role="alert">
+        <p>{restoreError}</p>
+        <div className="splash__actions">
+          <button type="button" className="btn btn--primary" onClick={retry}>
+            Tentar de novo
+          </button>
+          <button type="button" className="btn" onClick={() => void logout()}>
+            Sair
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   return children;
 }

@@ -72,7 +72,9 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
 - **Primeiro acesso** (`/primeiro-acesso`): com o banco sem nenhum usuário, o login manda
   para cá para criar a conta do **dono** (nome, usuário, senha e confirmação); depois entra
   direto. Com o sistema já configurado, a tela só avisa e leva ao login.
-- **Login**: o token fica no navegador; se a sessão expirar (401), volta para o login. Quem não
+- **Login**: o token fica no navegador; se a sessão expirar (401), volta para o login. Se ao abrir
+  a tela a API não responder (sem rede, erro no servidor), o login salvo é mantido e a tela
+  oferece **Tentar de novo** ou **Sair**. Quem não
   tem conta pede ao dono ou gerente (não existe auto-cadastro de funcionário).
 - **Pedidos / PDV** (`/pedidos`, salão, caixa e gestão — a cozinha não vê):
   - no topo, os **pedidos em aberto** (código, cliente/mesa, itens, tempo, status e valor);
@@ -84,7 +86,10 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     (preenche telefone e endereço); no delivery, telefone, endereço e taxa de entrega são
     pedidos antes de liberar o botão; observação do pedido e de cada item;
   - subtotal, taxa de serviço estimada (10% na mesa; o valor final sai na conta), entrega e
-    total; **Enviar para a cozinha** (`send: true`) ou **Salvar** sem enviar;
+    total; **Enviar para a cozinha** (`send: true`). Ainda não há "Salvar sem enviar": falta
+    a tela para enviar depois um pedido guardado, e um pedido parado travaria a conta da mesa;
+  - mexer no nome de um cliente escolhido do cadastro desfaz a escolha e limpa o telefone e
+    o endereço dele;
   - no celular/tablet o pedido fica numa barra fixa embaixo ("Ver pedido · R$ ...") que abre
     o painel por cima.
   - O pagamento ainda não tem tela (próximo passo).

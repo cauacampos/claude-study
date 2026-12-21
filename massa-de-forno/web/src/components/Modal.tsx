@@ -4,9 +4,14 @@ import { X } from "lucide-react";
 /** Janela sobre a tela. No celular vira uma folha que sobe de baixo. */
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  // onClose costuma vir como função nova a cada render do pai (ex.: a cada atualização
+  // automática da tela). Guardado numa ref, o efeito abaixo roda só ao abrir: o foco
+  // não pula para o primeiro campo enquanto a pessoa digita em outro.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCloseRef.current();
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     ref.current?.querySelector<HTMLElement>("input, select, button")?.focus();
@@ -14,7 +19,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

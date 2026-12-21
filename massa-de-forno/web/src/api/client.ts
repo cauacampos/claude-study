@@ -40,7 +40,9 @@ export async function api<T>(
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
   }
-  const qs = params.size ? `?${params}` : "";
+  // toString() em vez de params.size: size não existe em navegadores mais antigos.
+  const search = params.toString();
+  const qs = search ? `?${search}` : "";
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -60,7 +62,9 @@ export async function api<T>(
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401 && token) onUnauthorized?.();
+    // Só encerra a sessão se o 401 é do token atual (não de uma resposta atrasada
+    // de antes de um novo login).
+    if (res.status === 401 && token && getToken() === token) onUnauthorized?.();
     const message =
       (data && typeof data.error === "string" && data.error) ||
       (res.status >= 500 ? "Erro no servidor. Tente de novo." : `Erro ${res.status}`);

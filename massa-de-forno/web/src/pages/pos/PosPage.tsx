@@ -105,7 +105,9 @@ export function PosPage() {
     }
   }
 
-  async function submit(send: boolean) {
+  // O PDV sempre envia à cozinha: ainda não há tela para enviar depois um pedido
+  // guardado, e um pedido parado impediria fechar a conta da mesa.
+  async function submit() {
     setSending(true);
     setError(null);
     try {
@@ -118,7 +120,7 @@ export function PosPage() {
         deliveryAddress: form.type === "delivery" ? form.deliveryAddress.trim() || undefined : undefined,
         deliveryFeeCents: form.type === "delivery" && deliveryFeeCents ? deliveryFeeCents : undefined,
         notes: form.notes.trim() || undefined,
-        send,
+        send: true,
         items: cart.map((l) => ({
           productId: l.product.id,
           quantity: l.quantity,
@@ -133,7 +135,7 @@ export function PosPage() {
           : order.type === "balcao"
             ? "Balcão"
             : "Delivery";
-      setDone(`Pedido #${order.id} (${where}) ${send ? "enviado para a cozinha" : "salvo, ainda não enviado"}.`);
+      setDone(`Pedido #${order.id} (${where}) enviado para a cozinha.`);
       setCart([]);
       setForm(emptyForm(form.type));
       setPanelOpen(false);

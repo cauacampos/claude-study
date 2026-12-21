@@ -1,11 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { api, getToken, setToken, setUnauthorizedHandler } from "../api/client";
+import { ApiError, api, getToken, setToken, setUnauthorizedHandler } from "../api/client";
 import type { LoginResponse, Role, User } from "../api/types";
 
 interface AuthState {
   user: User | null;
   /** true enquanto confere um token salvo de uma visita anterior. */
   loading: boolean;
+  /** Erro (que não é 401) ao conferir o token salvo; o token continua guardado. */
+  restoreError: string | null;
+  retry: () => void;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -15,27 +18,49 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(() => Boolean(getToken()));
+  const [restoreError, setRestoreError] = useState<string | null>(null);
 
   const clear = useCallback(() => {
     setToken(null);
     setUser(null);
+    setRestoreError(null);
   }, []);
+
+  /** Confere o token salvo. Só um 401 apaga o login; falha de rede ou do servidor
+   * mantém o token e deixa a tela oferecer "tentar de novo". */
+  const restore = useCallback(() => {
+    const token = getToken();
+    if (!token) {
+      clear();
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setRestoreError(null);
+    // Se a pessoa entrar (ou sair) enquanto isto responde, o token muda: a resposta
+    // antiga não pode trocar o usuário nem apagar o login novo.
+    const stillSame = () => getToken() === token;
+    api<User>("/auth/me")
+      .then((u) => stillSame() && setUser(u))
+      .catch((err) => {
+        if (!stillSame()) return;
+        if (err instanceof ApiError && err.status === 401) clear();
+        else setRestoreError(err instanceof Error ? err.message : "Não foi possível conferir o login.");
+      })
+      .finally(() => setLoading(false));
+  }, [clear]);
 
   useEffect(() => {
     setUnauthorizedHandler(clear);
-    if (getToken()) {
-      api<User>("/auth/me")
-        .then(setUser)
-        .catch(clear)
-        .finally(() => setLoading(false));
-    }
+    restore();
     return () => setUnauthorizedHandler(null);
-  }, [clear]);
+  }, [clear, restore]);
 
   const login = useCallback(async (username: string, password: string) => {
     const r = await api<LoginResponse>("/auth/login", { method: "POST", body: { username, password } });
     setToken(r.token);
     setUser(r.user);
+    setRestoreError(null);
   }, []);
 
   const logout = useCallback(async () => {
@@ -43,7 +68,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clear();
   }, [clear]);
 
-  return <AuthContext.Provider value={{ user, loading, login, logout }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ user, loading, restoreError, retry: restore, login, logout }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {
