@@ -255,12 +255,18 @@ export function TableOrderPage() {
         <ComboModal
           product={combo}
           maxQuantity={Math.min(MAX_PER_LINE, MAX_UNITS - count)}
+          notesMaxLength={140}
           onClose={() => setCombo(null)}
           onAdd={(quantity: number, choices: Choice[], comboNotes: string) => {
             // O mesmo combo com as mesmas escolhas soma na mesma linha: não passa de 20.
             const same = cart.find((l) => l.key === lineKey(combo.id, choices, comboNotes))?.quantity ?? 0;
             const n = Math.min(quantity, MAX_PER_LINE - same);
             if (n > 0) setCart((c) => addLine(c, combo, n, choices, comboNotes));
+            setDone(
+              n < quantity
+                ? `Cada item pode ir até ${MAX_PER_LINE} vezes no pedido: ${n > 0 ? `entraram só ${n}` : "não entrou mais nenhum"} deste combo.`
+                : null,
+            );
             setCombo(null);
           }}
         />

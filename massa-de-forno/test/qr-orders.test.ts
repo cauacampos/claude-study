@@ -168,3 +168,29 @@ test("QR da mesa: conta aberta pelo garçom não some ao recusar; reserva; pedid
     api.close();
   }
 });
+
+test("QR da mesa: conta mexida pela equipe fica; recusado de conta paga some; código malformado = 404", async () => {
+  const { api, s, refri, mesa1, t1 } = await setupMenu();
+  try {
+    const garcom = await api.as("garcom");
+    for (const path of ["/public/tables/curto", "/public/tables/" + "a".repeat(70), "/public/tables/abc%20defgh12"]) {
+      assert.equal((await api.call("GET", path)).status, 404, path);
+    }
+    // QR abriu a conta, mas o garçom mudou a taxa de serviço: recusar não cancela
+    const a = await api.call("POST", `/public/tables/${t1}/orders`, { items: [{ productId: refri.id }] });
+    const billId = s.tables.get(mesa1.id).openBillId!;
+    s.bills.update(billId, { serviceFeePercent: 0 });
+    await garcom.post(`/orders/${a.body.id}/reject`, { reason: "teste" });
+    assert.equal(s.bills.get(billId).status, "aberta");
+    assert.equal(s.tables.get(mesa1.id).status, "ocupada");
+    // conta continuou aberta e foi paga: o recusado não aparece para quem tem o código
+    const b = await api.call("POST", `/public/tables/${t1}/orders`, { items: [{ productId: refri.id }] });
+    await garcom.post(`/orders/${b.body.id}/send`);
+    for (let i = 0; i < 3; i++) s.orders.advance(b.body.id);
+    s.bills.close(billId, { payments: [{ method: "pix", amountCents: s.bills.get(billId).totals.remainingCents }] });
+    const seen = await api.call("GET", `/public/tables/${t1}/orders?ids=${a.body.id},${b.body.id}`);
+    assert.deepEqual(seen.body, []);
+  } finally {
+    api.close();
+  }
+});

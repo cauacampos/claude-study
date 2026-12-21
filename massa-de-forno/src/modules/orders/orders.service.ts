@@ -785,7 +785,9 @@ export class OrdersService {
               + (SELECT COUNT(*) FROM bill_tables WHERE bill_id = b.id) AS busy
          FROM table_bills b
          WHERE b.id = ? AND b.status = 'aberta' AND b.opened_by IS NULL AND b.customer_id IS NULL
-           AND b.customer_name IS NULL AND b.notes IS NULL AND b.discount_cents = 0`,
+           AND b.customer_name IS NULL AND b.notes IS NULL AND b.discount_cents = 0
+           AND b.service_fee_percent = 10 -- 10 = padrão da coluna: a equipe não mexeu na taxa
+        `,
       )
       .get(billId) as { table_id: number; busy: number } | undefined;
     if (!row || row.busy > 0) return;

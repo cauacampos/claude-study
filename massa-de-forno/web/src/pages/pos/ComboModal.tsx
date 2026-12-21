@@ -16,6 +16,8 @@ export function ComboModal(props: {
   onAdd: (quantity: number, choices: Choice[], notes: string) => void;
   /** Quantidade máxima deste combo (pedido pelo QR tem limite). */
   maxQuantity?: number;
+  /** Tamanho máximo da observação (pedido pelo QR: 140, como a API). */
+  notesMaxLength?: number;
 }) {
   const { product } = props;
   // grupo → produto → quantas vezes foi escolhido
@@ -95,7 +97,7 @@ export function ComboModal(props: {
         })}
         <label className="field">
           <span>Observação (opcional)</span>
-          <input value={notes} maxLength={140} onChange={(e) => setNotes(e.target.value)} placeholder="ex.: sem cebola" />
+          <input value={notes} maxLength={props.notesMaxLength} onChange={(e) => setNotes(e.target.value)} placeholder="ex.: sem cebola" />
         </label>
         <div className="combo-foot">
           <Stepper

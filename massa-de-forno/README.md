@@ -403,7 +403,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   `POST /orders/:id/advance` não envia pedido do QR).
 - O garçom também pode **recusar** (`POST /orders/:id/reject` com `reason`), só pedidos do QR
   que ainda não foram enviados. Se foi o próprio QR que abriu a conta (ninguém da equipe abriu,
-  sem cliente, nome, observação, desconto, comanda nem mesa juntada) e ela ficou sem pedido e
+  sem cliente, nome, observação, desconto, taxa mudada, comanda nem mesa juntada) e ela ficou sem pedido e
   sem pagamento, a conta é
   cancelada e a mesa volta a ficar livre: quem só "testou" não prende a mesa. Conta aberta
   pelo garçom nunca é cancelada assim.
