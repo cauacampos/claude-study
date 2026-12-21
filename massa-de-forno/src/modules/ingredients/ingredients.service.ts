@@ -420,12 +420,13 @@ export class IngredientsService {
   receive(id: number, input: ReceiveInput & { updateCost?: boolean }): number {
     return transaction(this.db, () => {
       const quantity = roundQty(input.quantity);
-      const batchId = this.createBatch(id, input, input.purchaseOrderId ?? null);
       const movementId = this.insertMovement(id, "entrada", quantity, input.reason, {
         purchaseOrderId: input.purchaseOrderId ?? null,
-        batchId,
         costCents: Math.round(quantity * input.unitCostCents),
       });
+      // o lote é criado depois da movimentação, para saber quanto do estoque ele cobre
+      const batchId = this.createBatch(id, input, input.purchaseOrderId ?? null);
+      this.db.prepare("UPDATE ingredient_movements SET batch_id = ? WHERE id = ?").run(batchId, movementId);
       if (input.updateCost ?? true) {
         // custo do insumo = preço da última compra
         this.db.prepare("UPDATE ingredients SET cost_per_unit_cents = ? WHERE id = ?").run(input.unitCostCents, id);
@@ -499,12 +500,25 @@ export class IngredientsService {
   // Internos
   // -------------------------------------------------------------------------
 
+  /**
+   * Cria o lote de uma entrada JÁ lançada no estoque. Se o estoque estava
+   * negativo (consumo sem lote), parte da entrada só cobre esse buraco: o lote
+   * fica apenas com o que sobrou, para a soma dos lotes nunca passar do estoque.
+   */
   private createBatch(
     id: number,
     input: { quantity: number; unitCostCents: number; expiresAt?: string | null; batchCode?: string | null },
     purchaseOrderId: number | null,
   ): number {
     const quantity = roundQty(input.quantity);
+    const s = this.db
+      .prepare(
+        `SELECT i.stock_quantity AS stock,
+                (SELECT COALESCE(SUM(remaining), 0) FROM ingredient_batches WHERE ingredient_id = i.id) AS in_batches
+         FROM ingredients i WHERE i.id = ?`,
+      )
+      .get(id) as Row;
+    const remaining = Math.max(0, Math.min(quantity, roundQty(s.stock - s.in_batches)));
     const { lastInsertRowid } = this.db
       .prepare(
         `INSERT INTO ingredient_batches (ingredient_id, code, quantity, remaining, expires_at, unit_cost_cents,
@@ -515,7 +529,7 @@ export class IngredientsService {
         id,
         input.batchCode ?? null,
         quantity,
-        quantity,
+        remaining,
         input.expiresAt ?? null,
         input.unitCostCents,
         purchaseOrderId,

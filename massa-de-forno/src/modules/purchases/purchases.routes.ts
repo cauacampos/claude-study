@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { PurchasesService } from "./purchases.service.js";
 import { idParam } from "../../shared/validation.js";
-import { ADMIN, KITCHEN } from "../../shared/auth.js";
+import { ADMIN, KITCHEN, isAdmin } from "../../shared/auth.js";
 import { allow, currentUser } from "../../http/auth.js";
 
 export function purchasesRoutes(service: PurchasesService): Router {
@@ -34,9 +34,10 @@ export function purchasesRoutes(service: PurchasesService): Router {
   r.post("/:id/send", allow(ADMIN), (req, res) => {
     res.json(service.send(idParam.parse(req.params.id)));
   });
-  // Quem recebe a mercadoria costuma ser a cozinha
+  // Quem recebe a mercadoria costuma ser a cozinha (sem mudar preço nem vencimento)
   r.post("/:id/receive", allow(KITCHEN), (req, res) => {
-    res.json(service.receive(idParam.parse(req.params.id), req.body ?? {}));
+    const canChangePrices = isAdmin(currentUser(req));
+    res.json(service.receive(idParam.parse(req.params.id), req.body ?? {}, { canChangePrices }));
   });
   r.post("/:id/cancel", allow(ADMIN), (req, res) => {
     res.json(service.cancel(idParam.parse(req.params.id), req.body));

@@ -51,6 +51,13 @@ test("API HTTP: compras — cozinha recebe, garçom não acessa, texto para o fo
     assert.match(msg.text, /- 2 saco de Farinha/);
 
     assert.equal((await cozinha.post(`/purchases/${po.body.id}/cancel`, { reason: "x" })).status, 403);
+    // a cozinha não muda preço nem vencimento no recebimento
+    const itemId = po.body.items[0].id;
+    const priced = await cozinha.post(`/purchases/${po.body.id}/receive`, {
+      items: [{ itemId, quantity: 2, unitPriceCents: 999999 }],
+    });
+    assert.equal(priced.status, 403);
+    assert.equal((await cozinha.post(`/purchases/${po.body.id}/receive`, { dueDate: "2027-01-01" })).status, 403);
     const received = await cozinha.post(`/purchases/${po.body.id}/receive`, {});
     assert.equal(received.status, 200);
     assert.equal((await dono.get(`/ingredients/${ing.body.id}`)).body.stockQuantity, 50);

@@ -180,3 +180,21 @@ test("lista de compras: repõe até o estoque ideal, desconta o que está a cami
     [null],
   );
 });
+
+test("lotes: entrada depois de estoque negativo só cria lote com o que sobrou", () => {
+  const { s, massa, lasanha } = setup(); // 10 kg num lote sem validade
+  // vendeu mais do que tinha: 60 lasanhas x 0,2 kg = 12 kg -> estoque -2
+  const o = s.orders.create({ type: "balcao", items: [{ productId: lasanha.id, quantity: 60 }] });
+  s.orders.send(o.id);
+  assert.equal(s.ingredients.get(massa.id).stockQuantity, -2);
+
+  s.ingredients.addMovement(massa.id, { type: "entrada", quantity: 10, expiresAt: addDays(today(), 5), batchCode: "N1" });
+  assert.equal(s.ingredients.get(massa.id).stockQuantity, 8);
+  const lot = s.ingredients.listBatches(massa.id).find((b) => b.code === "N1")!;
+  assert.equal(lot.quantity, 10);
+  assert.equal(lot.remaining, 8); // 2 kg cobriram o que já tinha sido consumido
+
+  // descartar o lote zera o estoque, sem deixar negativo
+  s.ingredients.discardBatch(lot.id);
+  assert.equal(s.ingredients.get(massa.id).stockQuantity, 0);
+});

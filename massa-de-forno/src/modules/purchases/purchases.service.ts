@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type Database, transaction } from "../../db/connection.js";
-import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
+import { AppError, ConflictError, ForbiddenError, NotFoundError } from "../../shared/errors.js";
 import { addDays, nowIso, today } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
 import { type IngredientsService, roundQty } from "../ingredients/ingredients.service.js";
@@ -267,8 +267,17 @@ export class PurchasesService {
    * Recebe a mercadoria: dá entrada no estoque (um lote por item, com validade),
    * atualiza o custo dos insumos e gera a conta a pagar do fornecedor.
    */
-  receive(id: number, input: z.input<typeof receivePurchaseSchema> = {}): PurchaseOrder {
+  receive(
+    id: number,
+    input: z.input<typeof receivePurchaseSchema> = {},
+    opts: { canChangePrices?: boolean } = {},
+  ): PurchaseOrder {
     const d = receivePurchaseSchema.parse(input);
+    // A cozinha confere quantidade, validade e lote; preço e vencimento (que viram
+    // conta a pagar e custo do insumo) só dono/gerente altera.
+    if (opts.canChangePrices === false && (d.dueDate || d.items.some((i) => i.unitPriceCents !== undefined))) {
+      throw new ForbiddenError("Só dono ou gerente pode alterar preço ou vencimento no recebimento");
+    }
     return transaction(this.db, () => {
       const po = this.get(id);
       if (po.status !== "rascunho" && po.status !== "enviado") {

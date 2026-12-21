@@ -141,6 +141,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 
 ### Lotes e validade
 - Toda **entrada** cria um **lote**, com validade (`expiresAt`) e código (`batchCode`) opcionais.
+  Se o estoque estava negativo (vendeu mais do que tinha), parte da entrada cobre esse buraco e
+  o lote fica só com o que sobrou: a soma dos lotes nunca passa do estoque.
 - Saídas, ajustes para menos e o consumo dos pedidos tiram primeiro do lote que **vence antes**
   (PVPS/FEFO); lotes sem validade saem por último.
 - `GET /ingredients/batches/expiring?days=7` lista os lotes com saldo que vencem em até N dias,
@@ -157,6 +159,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
     `GET /purchases/:id/message` dá o texto pronto para mandar ao fornecedor;
   - `POST /purchases/:id/receive` faz a **conferência**: sem itens, tudo chegou como pedido;
     com itens, informa a quantidade que veio (0 = não veio), o preço da nota, a validade e o lote.
+    A cozinha pode receber, mas só dono/gerente altera preço ou vencimento (`dueDate`).
 - Ao receber, numa única operação:
   - entra no estoque (um lote por item, com a validade informada);
   - o custo dos insumos é atualizado com o preço da nota;
