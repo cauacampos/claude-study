@@ -13,6 +13,8 @@ export interface LoginResponse {
   token: string;
   expiresAt: string;
   user: User;
+  /** Aparelho conhecido: mandar no próximo login deste usuário. */
+  deviceToken: string;
 }
 
 export type OrderType = "mesa" | "balcao" | "delivery";

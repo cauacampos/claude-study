@@ -7,6 +7,9 @@ const proxy = {
   "/api": {
     target: API_URL,
     changeOrigin: true,
+    // Repassa o IP de quem abriu a tela (X-Forwarded-For): a API, que confia só no
+    // loopback (TRUST_PROXY padrão), usa esse IP nos limites de login e das rotas públicas.
+    xfwd: true,
     rewrite: (path: string) => path.replace(/^\/api/, ""),
   },
 };

@@ -1,8 +1,8 @@
-import express, { type ErrorRequestHandler } from "express";
+import express, { type ErrorRequestHandler, type RequestHandler } from "express";
 import { ZodError } from "zod";
 import type { Database } from "./db/connection.js";
 import { createServices } from "./services.js";
-import { AppError } from "./shared/errors.js";
+import { AppError, TooManyRequestsError } from "./shared/errors.js";
 import { ingredientsRoutes } from "./modules/ingredients/ingredients.routes.js";
 import { productsRoutes } from "./modules/products/products.routes.js";
 import { tablesRoutes } from "./modules/tables/tables.routes.js";
@@ -22,22 +22,43 @@ import { recurringPayablesRoutes } from "./modules/payables/recurring.routes.js"
 import { loyaltyRoutes } from "./modules/loyalty/loyalty.routes.js";
 import { publicRoutes } from "./modules/public/public.routes.js";
 import { requireAuth } from "./http/auth.js";
+import { parseTrustProxy } from "./http/trust-proxy.js";
 
-/** Cria a aplicação HTTP. Recebe o banco por parâmetro para facilitar testes. */
-export function createApp(db: Database) {
+/**
+ * Cria a aplicação HTTP. Recebe o banco por parâmetro para facilitar testes.
+ * `trustProxy`: valor da variável TRUST_PROXY (padrão "loopback", ver http/trust-proxy.ts).
+ */
+export function createApp(db: Database, opts: { trustProxy?: string } = {}) {
   const services = createServices(db);
   const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", parseTrustProxy(opts.trustProxy));
+  // A API só devolve JSON/texto: nada de executar, embutir em frame ou vazar a URL (que
+  // pode ter o código do QR da mesa) para outros sites.
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    next();
+  });
   app.use(express.json());
 
   app.get("/health", (_req, res) => {
     res.json({ status: "ok", app: "Massa de Forno" });
   });
-  app.use("/auth", authRoutes(services.users));
+  // Respostas com token ou dados internos/pessoais não ficam em cache (navegador ou proxy).
+  const noStore: RequestHandler = (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  };
+  app.use("/auth", noStore, authRoutes(services.users));
   // Para os clientes, sem login: cardápio e pedido pelo QR code da mesa.
   app.use("/public", publicRoutes(services));
 
   // Daqui para baixo, tudo exige login (header Authorization: Bearer <token>).
   app.use(requireAuth(services.users));
+  app.use(noStore);
   app.use("/users", usersRoutes(services.users));
   app.use("/customers", customersRoutes(services.customers));
   app.use("/ingredients", ingredientsRoutes(services.ingredients));
@@ -69,6 +90,9 @@ export function createApp(db: Database) {
       return;
     }
     if (err instanceof AppError) {
+      if (err instanceof TooManyRequestsError && err.retryAfterSeconds) {
+        res.setHeader("Retry-After", String(err.retryAfterSeconds));
+      }
       res.status(err.status).json({ error: err.message });
       return;
     }

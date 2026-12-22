@@ -16,6 +16,10 @@ export interface CartLine {
   choices: Choice[];
 }
 
+/** Máximo de unidades por linha nos pedidos da equipe (a API recusa acima disto). */
+export const MAX_LINE_QUANTITY = 99;
+const cap = (n: number) => Math.min(n, MAX_LINE_QUANTITY);
+
 /** Mesmo produto com as mesmas escolhas e observação = mesma linha (soma a quantidade). */
 export function lineKey(productId: number, choices: Choice[], notes = "") {
   const c = [...choices]
@@ -52,13 +56,13 @@ export function choicesLabel(line: Pick<CartLine, "product" | "choices">) {
 export function addLine(cart: CartLine[], product: Product, quantity: number, choices: Choice[] = [], notes = "") {
   const key = lineKey(product.id, choices, notes);
   const existing = cart.find((l) => l.key === key);
-  if (existing) return cart.map((l) => (l.key === key ? { ...l, quantity: l.quantity + quantity } : l));
-  return [...cart, { key, product, quantity, notes: notes.trim(), choices }];
+  if (existing) return cart.map((l) => (l.key === key ? { ...l, quantity: cap(l.quantity + quantity) } : l));
+  return [...cart, { key, product, quantity: cap(quantity), notes: notes.trim(), choices }];
 }
 
 /** Muda a quantidade; 0 remove a linha. */
 export function setQuantity(cart: CartLine[], key: string, quantity: number) {
-  return quantity <= 0 ? cart.filter((l) => l.key !== key) : cart.map((l) => (l.key === key ? { ...l, quantity } : l));
+  return quantity <= 0 ? cart.filter((l) => l.key !== key) : cart.map((l) => (l.key === key ? { ...l, quantity: cap(quantity) } : l));
 }
 
 /** Muda a observação: a linha ganha outra chave e pode se juntar a uma igual. */
@@ -70,7 +74,7 @@ export function setNotes(cart: CartLine[], key: string, notes: string) {
   if (newKey === key) return cart;
   const rest = cart.filter((l) => l.key !== key);
   if (rest.some((l) => l.key === newKey)) {
-    return rest.map((l) => (l.key === newKey ? { ...l, quantity: l.quantity + line.quantity } : l));
+    return rest.map((l) => (l.key === newKey ? { ...l, quantity: cap(l.quantity + line.quantity) } : l));
   }
   rest.splice(idx, 0, { ...line, key: newKey, notes: notes.trim() });
   return rest;

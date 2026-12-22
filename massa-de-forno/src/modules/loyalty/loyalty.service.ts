@@ -5,6 +5,7 @@ import { addDays, nowIso, today } from "../../shared/dates.js";
 import { cents } from "../../shared/validation.js";
 import type { ProductsService } from "../products/products.service.js";
 import type { CustomersService } from "../customers/customers.service.js";
+import type { AuthUser } from "../../shared/auth.js";
 
 export const loyaltySettingsSchema = z.object({
   active: z.boolean().optional(),
@@ -115,8 +116,9 @@ export class LoyaltyService {
     return this.settings();
   }
 
-  card(customerId: number): LoyaltyCard {
-    const customer = this.deps.customers.get(customerId);
+  /** `viewer` garçom/caixa: cliente inativo dá 404 (mesma regra de GET /customers/:id). */
+  card(customerId: number, viewer?: AuthUser): LoyaltyCard {
+    const customer = this.deps.customers.get(customerId, viewer);
     const s = this.settings();
     const stamps = this.pendingStamps(customerId);
     const total = this.db.prepare("SELECT COUNT(*) AS n FROM loyalty_stamps WHERE customer_id = ?").get(customerId) as Row;
@@ -134,7 +136,8 @@ export class LoyaltyService {
     };
   }
 
-  rewards(customerId: number): LoyaltyReward[] {
+  rewards(customerId: number, viewer?: AuthUser): LoyaltyReward[] {
+    if (viewer) this.deps.customers.get(customerId, viewer); // inativo = 404 para garçom/caixa
     return (
       this.db
         .prepare(

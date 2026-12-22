@@ -26,7 +26,7 @@ export async function startApi() {
     });
     const text = await res.text();
     const isJson = res.headers.get("content-type")?.includes("application/json");
-    return { status: res.status, body: isJson && text ? JSON.parse(text) : null, text };
+    return { status: res.status, body: isJson && text ? JSON.parse(text) : null, text, headers: res.headers };
   };
 
   const dono = services.users.setup({ name: "Dono", username: "dono", password: PASSWORD });
@@ -50,5 +50,5 @@ export async function startApi() {
     };
   };
 
-  return { services, call, as, close: () => server.close() };
+  return { services, base, call, as, close: () => server.close() };
 }

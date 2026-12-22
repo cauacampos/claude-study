@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
-import { formatLocalDateTime, minutesBetween, nowIso } from "../../shared/dates.js";
+import { formatLocalDateTime, localParts, minutesBetween, nowIso, today } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
 import type { IngredientsService } from "../ingredients/ingredients.service.js";
 import type { LoyaltyReward, LoyaltyService } from "../loyalty/loyalty.service.js";
 import type { ProductsService } from "../products/products.service.js";
 import type { TablesService } from "../tables/tables.service.js";
-import type { CustomersService } from "../customers/customers.service.js";
+import { CUSTOMER_LIMITS, type CustomersService } from "../customers/customers.service.js";
+import { ADMIN, type AuthUser, type Role } from "../../shared/auth.js";
 import {
   paymentsSchema,
   type ReceivablesService,
@@ -71,17 +72,30 @@ const TICKET_WIDTH = 42;
 // ---------------------------------------------------------------------------
 // Validações
 // ---------------------------------------------------------------------------
+/** Limites dos pedidos da equipe (o pedido do QR tem os seus, menores). */
+export const ORDER_LIMITS = {
+  quantity: 99,
+  customerName: CUSTOMER_LIMITS.name,
+  customerPhone: CUSTOMER_LIMITS.phone,
+  // cabe o endereço do cadastro + " - " + complemento (a tela junta os dois)
+  deliveryAddress: CUSTOMER_LIMITS.address + 3 + CUSTOMER_LIMITS.addressNotes,
+  orderNotes: 300,
+  itemNotes: 200,
+  reason: 200,
+};
+const LIM = ORDER_LIMITS;
+
 export const orderItemSchema = z.object({
   productId: z.number().int().positive(),
-  quantity: z.number().int().positive().default(1),
-  notes: z.string().trim().optional(),
+  quantity: z.number().int().positive().max(LIM.quantity, `No máximo ${LIM.quantity} por item`).default(1),
+  notes: z.string().trim().max(LIM.itemNotes).optional(),
   /** Para combos: uma escolha por unidade pedida em cada grupo. */
   choices: z
     .array(
       z.object({
         groupId: z.number().int().positive(),
         productId: z.number().int().positive(),
-        notes: z.string().trim().optional(), // observação só desta escolha (ex.: "sem gelo")
+        notes: z.string().trim().max(LIM.itemNotes).optional(), // observação só desta escolha (ex.: "sem gelo")
       }),
     )
     .default([]),
@@ -95,12 +109,12 @@ export const createOrderSchema = z
     tabId: z.number().int().positive().optional(),
     /** Cliente cadastrado: nome, telefone e endereço vêm do cadastro se não forem informados. */
     customerId: z.number().int().positive().optional(),
-    customerName: z.string().trim().optional(),
-    customerPhone: z.string().trim().optional(),
-    deliveryAddress: z.string().trim().optional(),
+    customerName: z.string().trim().max(LIM.customerName).optional(),
+    customerPhone: z.string().trim().max(LIM.customerPhone).optional(),
+    deliveryAddress: z.string().trim().max(LIM.deliveryAddress).optional(),
     deliveryFeeCents: cents.optional(),
     serviceFeePercent: z.number().min(0).max(100).optional(),
-    notes: z.string().trim().optional(),
+    notes: z.string().trim().max(LIM.orderNotes).optional(),
     items: z.array(orderItemSchema).default([]),
     /** true = já envia os itens para a cozinha ao criar o pedido. */
     send: z.boolean().default(false),
@@ -138,13 +152,13 @@ export const createOrderSchema = z
 export const updateOrderSchema = z.object({
   tabId: z.number().int().positive().nullable().optional(), // mudar o pedido de comanda (mesa)
   customerId: z.number().int().positive().nullable().optional(),
-  customerName: z.string().trim().nullable().optional(),
-  customerPhone: z.string().trim().nullable().optional(),
-  deliveryAddress: z.string().trim().optional(),
+  customerName: z.string().trim().max(LIM.customerName).nullable().optional(),
+  customerPhone: z.string().trim().max(LIM.customerPhone).nullable().optional(),
+  deliveryAddress: z.string().trim().max(LIM.deliveryAddress).optional(),
   deliveryFeeCents: cents.optional(),
   serviceFeePercent: z.number().min(0).max(100).optional(),
   discountCents: cents.optional(),
-  notes: z.string().trim().nullable().optional(),
+  notes: z.string().trim().max(LIM.orderNotes).nullable().optional(),
 });
 
 export const closeOrderSchema = z.object({
@@ -153,7 +167,7 @@ export const closeOrderSchema = z.object({
   payments: paymentsSchema.default([]),
 });
 
-export const cancelSchema = z.object({ reason: z.string().trim().min(1, "Informe o motivo") });
+export const cancelSchema = z.object({ reason: z.string().trim().min(1, "Informe o motivo").max(LIM.reason) });
 
 /** Pedido feito pelo cliente no QR code da mesa: só itens, nome e observação, com limites. */
 export const customerOrderSchema = z.object({
@@ -331,10 +345,35 @@ export class OrdersService {
     },
   ) {}
 
-  list(input: z.input<typeof orderFiltersSchema> = {}): Order[] {
+  /**
+   * O que cada perfil vê do pedido. A cozinha prepara: precisa do nome (chamar o cliente),
+   * não do telefone nem do endereço de entrega (minimização, LGPD). As rotas chamam isto
+   * antes de responder.
+   */
+  viewFor(role: Role, order: Order): Order {
+    if (role !== "cozinha") return order;
+    return { ...order, customerId: null, customerPhone: null, deliveryAddress: null };
+  }
+
+  /**
+   * Lista de pedidos. `role` = perfil de quem pede: quem não é gestão (garçom, caixa,
+   * cozinha) só recebe pedidos ativos ou criados hoje (fuso do restaurante), não o histórico
+   * inteiro com nomes, telefones e endereços de clientes; os demais filtros continuam valendo
+   * por cima disso. Exceção: `billId` de uma conta de mesa que o perfil enxerga (aberta ou
+   * aberta hoje, ver `isCurrentBill`) traz todos os pedidos dela (a conta pode ter começado
+   * ontem ou ter absorvido a conta de outra mesa). Sem `role` (uso interno): sem corte.
+   */
+  list(input: z.input<typeof orderFiltersSchema> = {}, role?: Role): Order[] {
     const f = orderFiltersSchema.parse(input);
     const where: string[] = [];
     const params: (string | number)[] = [];
+    const cut = isRestrictedRole(role) && !(f.billId !== undefined && this.isBillCurrent(f.billId));
+    if (cut && f.status !== "ativos") {
+      // Corte grosso no banco (48 h); o "hoje" no fuso local é conferido abaixo.
+      where.push("(status NOT IN ('fechado','cancelado') OR created_at >= ? OR closed_at >= ?)");
+      const since = new Date(Date.now() - 48 * 3600_000).toISOString();
+      params.push(since, since);
+    }
     if (f.status === "ativos") {
       where.push("status NOT IN ('fechado','cancelado')");
     } else if (f.status) {
@@ -356,25 +395,58 @@ export class OrdersService {
     const rows = this.db
       .prepare(`SELECT * FROM orders ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id DESC`)
       .all(...params) as Row[];
-    return rows.map((r) => this.toOrder(r));
+    const day = today();
+    const visible = cut ? rows.filter((r) => isCurrentOrder(r, day)) : rows;
+    return visible.map((r) => this.toOrder(r));
   }
 
-  get(id: number): Order {
+  /**
+   * Pedido pelo id. Com `role` de quem não é gestão: mesmo corte da lista (ativo, criado
+   * hoje ou de uma conta de mesa aberta ou aberta hoje); fora disso, 404. Sem `role` (uso
+   * interno): qualquer um.
+   */
+  get(id: number, role?: Role): Order {
     const row = this.db.prepare("SELECT * FROM orders WHERE id = ?").get(id) as Row | undefined;
     if (!row) throw new NotFoundError("Pedido", id);
+    if (
+      isRestrictedRole(role) &&
+      !isCurrentOrder(row, today()) &&
+      !(row.bill_id !== null && this.isBillCurrent(row.bill_id))
+    ) {
+      throw new NotFoundError("Pedido", id);
+    }
     return this.toOrder(row);
   }
 
-  /** `userId` = quem lançou o pedido (garçom), usado nos relatórios. */
+  /**
+   * Para as ações por id (avançar, enviar, servir, comanda...): quem não é gestão só age
+   * sobre o pedido que pode ver (mesmo corte de `get`); fora disso, 404. Evita ler ou mexer
+   * em pedido antigo trocando o id na URL.
+   */
+  assertVisible(id: number, role?: Role): void {
+    this.get(id, role);
+  }
+
+  /** Conta de mesa que garçom/caixa enxergam: aberta, aberta hoje ou fechada hoje (ver BillsService). */
+  private isBillCurrent(billId: number): boolean {
+    const b = this.db.prepare("SELECT status, opened_at, closed_at FROM table_bills WHERE id = ?").get(billId) as Row | undefined;
+    return !!b && isCurrentBill(b, today());
+  }
+
+  /**
+   * `userId` = quem lançou o pedido (garçom), usado nos relatórios. `viewer` = quem pede:
+   * garçom/caixa só ligam o pedido a cliente ativo (inativo dá 404, ver CustomersService.get).
+   */
   create(
     input: z.input<typeof createOrderSchema>,
     userId: number | null = null,
     source: Order["source"] = "equipe",
+    viewer?: AuthUser,
   ): Order {
     const d = createOrderSchema.parse(input);
     return transaction(this.db, () => {
       // Cliente cadastrado completa nome, telefone e endereço que não vieram no pedido.
-      const customer = d.customerId ? this.deps.customers.get(d.customerId) : null;
+      const customer = d.customerId ? this.deps.customers.get(d.customerId, viewer) : null;
       const customerName = d.customerName ?? customer?.name ?? null;
       const customerPhone = d.customerPhone ?? customer?.phone ?? null;
       const deliveryAddress =
@@ -421,7 +493,8 @@ export class OrdersService {
     });
   }
 
-  update(id: number, input: z.input<typeof updateOrderSchema>): Order {
+  /** `viewer` = quem pede (cliente inativo dá 404 para garçom/caixa, como no `create`). */
+  update(id: number, input: z.input<typeof updateOrderSchema>, viewer?: AuthUser): Order {
     const d = updateOrderSchema.parse(input);
     const o = this.assertActive(id);
     if (o.type !== "delivery" && (d.deliveryAddress !== undefined || d.deliveryFeeCents !== undefined)) {
@@ -432,7 +505,17 @@ export class OrdersService {
     }
     if (d.tabId !== undefined && o.type !== "mesa") throw new AppError("Comanda individual só existe em pedidos de mesa");
     if (d.tabId) this.assertTabOfBill(d.tabId, o.billId!);
-    if (d.customerId) this.deps.customers.get(d.customerId);
+    if (d.customerId) this.deps.customers.get(d.customerId, viewer);
+    // Desconto não pode passar do subtotal + taxas (total negativo não existe).
+    const subtotal = o.totals.subtotalCents;
+    const maxDiscount =
+      subtotal +
+      Math.round((subtotal * (d.serviceFeePercent ?? o.serviceFeePercent)) / 100) +
+      (d.deliveryFeeCents ?? o.totals.deliveryFeeCents);
+    const changesTotal = d.discountCents !== undefined || d.serviceFeePercent !== undefined || d.deliveryFeeCents !== undefined;
+    if (changesTotal && (d.discountCents ?? o.totals.discountCents) > maxDiscount) {
+      throw new AppError("Desconto maior que o valor do pedido");
+    }
     this.db
       .prepare(
         `UPDATE orders SET tab_id = ?, customer_id = ?, customer_name = ?, customer_phone = ?, delivery_address = ?,
@@ -1249,4 +1332,31 @@ export function wrap(text: string, width = TICKET_WIDTH): string[] {
   }
   if (line.trim()) lines.push(line);
   return lines;
+}
+
+/** Garçom, caixa e cozinha: veem só os pedidos do dia (ver `list`/`get`). Sem perfil = uso interno. */
+export function isRestrictedRole(role?: Role): boolean {
+  return role !== undefined && !ADMIN.includes(role);
+}
+
+/**
+ * Conta de mesa "do dia" (o que garçom e caixa enxergam em /bills): aberta ou aberta hoje
+ * ou fechada hoje (data local, fuso do restaurante; a conta das 22h paga à 0h30 continua
+ * visível para reimprimir). `row` precisa de `status`, `opened_at` e `closed_at`.
+ */
+export function isCurrentBill(row: Row, day: string): boolean {
+  return (
+    row.status === "aberta" ||
+    localParts(row.opened_at).date === day ||
+    (row.closed_at != null && localParts(row.closed_at).date === day)
+  );
+}
+
+/** Pedido "do dia": ainda ativo, criado hoje ou fechado hoje (data local, fuso do restaurante). */
+function isCurrentOrder(row: Row, day: string): boolean {
+  return (
+    !["fechado", "cancelado"].includes(row.status) ||
+    localParts(row.created_at).date === day ||
+    (row.closed_at != null && localParts(row.closed_at).date === day)
+  );
 }

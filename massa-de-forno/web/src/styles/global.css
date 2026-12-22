@@ -1021,7 +1021,7 @@ button {
 
 .users__row {
   display: grid;
-  grid-template-columns: minmax(0, 2.2fr) 1fr 1fr 1.2fr 48px;
+  grid-template-columns: minmax(0, 2.2fr) 1fr 1fr 1.2fr 88px;
   align-items: center;
   gap: 12px;
   padding: 12px 8px;
@@ -1055,6 +1055,7 @@ button {
 .users__actions {
   display: flex;
   justify-content: flex-end;
+  gap: 4px;
 }
 
 .icon-btn:disabled {
@@ -1262,6 +1263,7 @@ button {
   }
   .users__actions {
     grid-area: act;
+    flex-direction: column; /* editar e desbloquear, um sobre o outro */
   }
 }
 

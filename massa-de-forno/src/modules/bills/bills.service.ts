@@ -2,10 +2,17 @@ import { z } from "zod";
 import type { LoyaltyReward, LoyaltyService } from "../loyalty/loyalty.service.js";
 import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
-import { formatLocalDateTime, nowIso } from "../../shared/dates.js";
+import { formatLocalDateTime, nowIso, today } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
 import type { TablesService } from "../tables/tables.service.js";
-import type { Order, OrdersService } from "../orders/orders.service.js";
+import {
+  ORDER_LIMITS,
+  isCurrentBill,
+  isRestrictedRole,
+  type Order,
+  type OrdersService,
+} from "../orders/orders.service.js";
+import type { AuthUser, Role } from "../../shared/auth.js";
 import type { CustomersService } from "../customers/customers.service.js";
 import {
   paymentsSchema,
@@ -39,20 +46,20 @@ const RECEIPT_WIDTH = 42;
 
 export const openBillSchema = z.object({
   customerId: z.number().int().positive().optional(),
-  customerName: z.string().trim().optional(),
-  notes: z.string().trim().optional(),
+  customerName: z.string().trim().max(ORDER_LIMITS.customerName).optional(),
+  notes: z.string().trim().max(ORDER_LIMITS.orderNotes).optional(),
 });
 
 export const updateBillSchema = z.object({
   customerId: z.number().int().positive().nullable().optional(),
-  customerName: z.string().trim().nullable().optional(),
+  customerName: z.string().trim().max(ORDER_LIMITS.customerName).nullable().optional(),
   serviceFeePercent: z.number().min(0).max(100).optional(), // cliente pode recusar os 10%
   discountCents: cents.optional(),
-  notes: z.string().trim().nullable().optional(),
+  notes: z.string().trim().max(ORDER_LIMITS.orderNotes).nullable().optional(),
 });
 
 export const addTabSchema = z.object({
-  label: z.string().trim().min(1), // ex.: "João"
+  label: z.string().trim().min(1).max(40), // ex.: "João"
   customerId: z.number().int().positive().optional(),
 });
 
@@ -142,10 +149,23 @@ export class BillsService {
     },
   ) {}
 
-  list(input: z.input<typeof billFiltersSchema> = {}): Bill[] {
+  /**
+   * Lista de contas. `role` = perfil de quem pede: garçom e caixa (quem não é gestão) só
+   * recebem contas abertas ou abertas hoje (fuso do restaurante), não o histórico com nomes
+   * de clientes; os demais filtros valem por cima disso. Os pedidos de cada conta vêm com o
+   * mesmo perfil (`orders.list` + `viewFor`). Sem `role` (uso interno, relatórios): sem corte.
+   */
+  list(input: z.input<typeof billFiltersSchema> = {}, role?: Role): Bill[] {
     const f = billFiltersSchema.parse(input);
     const where: string[] = [];
     const params: (string | number)[] = [];
+    const cut = isRestrictedRole(role);
+    if (cut) {
+      // Corte grosso no banco (48 h); o "hoje" no fuso local é conferido abaixo.
+      where.push("(b.status = 'aberta' OR b.opened_at >= ? OR b.closed_at >= ?)");
+      const since = new Date(Date.now() - 48 * 3600_000).toISOString();
+      params.push(since, since);
+    }
     if (f.status) {
       where.push("b.status = ?");
       params.push(f.status);
@@ -161,13 +181,18 @@ export class BillsService {
     const rows = this.db
       .prepare(`${SELECT} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY b.id DESC`)
       .all(...params) as Row[];
-    return rows.map((r) => this.toBill(r));
+    const day = today();
+    return (cut ? rows.filter((r) => isCurrentBill(r, day)) : rows).map((r) => this.toBill(r, role));
   }
 
-  get(id: number): Bill {
+  /**
+   * Conta pelo id. Com `role` de quem não é gestão: só conta aberta ou aberta hoje; fora
+   * disso, 404 (como se não existisse). Sem `role` (uso interno): qualquer uma.
+   */
+  get(id: number, role?: Role): Bill {
     const row = this.db.prepare(`${SELECT} WHERE b.id = ?`).get(id) as Row | undefined;
-    if (!row) throw new NotFoundError("Conta", id);
-    return this.toBill(row);
+    if (!row || (isRestrictedRole(role) && !isCurrentBill(row, today()))) throw new NotFoundError("Conta", id);
+    return this.toBill(row, role);
   }
 
   /** Conta aberta da mesa (a "comanda" atual). */
@@ -178,10 +203,16 @@ export class BillsService {
   }
 
   /** Abre a conta antes do primeiro pedido (clientes sentaram). */
-  open(tableId: number, input: z.input<typeof openBillSchema> = {}, userId: number | null = null): Bill {
+  /** `viewer` = quem pede: garçom/caixa só ligam a conta a cliente ativo (inativo dá 404). */
+  open(
+    tableId: number,
+    input: z.input<typeof openBillSchema> = {},
+    userId: number | null = null,
+    viewer?: AuthUser,
+  ): Bill {
     const data = openBillSchema.parse(input);
     return transaction(this.db, () => {
-      const customer = data.customerId ? this.deps.customers.get(data.customerId) : null;
+      const customer = data.customerId ? this.deps.customers.get(data.customerId, viewer) : null;
       const id = this.deps.tables.openBill(
         tableId,
         { ...data, customerName: data.customerName ?? customer?.name },
@@ -191,11 +222,11 @@ export class BillsService {
     });
   }
 
-  update(id: number, input: z.input<typeof updateBillSchema>): Bill {
+  update(id: number, input: z.input<typeof updateBillSchema>, viewer?: AuthUser): Bill {
     const d = updateBillSchema.parse(input);
     return transaction(this.db, () => {
       const bill = this.assertOpen(id);
-      const customer = d.customerId ? this.deps.customers.get(d.customerId) : null;
+      const customer = d.customerId ? this.deps.customers.get(d.customerId, viewer) : null;
       this.db
         .prepare(
           `UPDATE table_bills SET customer_id = ?, customer_name = ?, service_fee_percent = ?, discount_cents = ?, notes = ?
@@ -209,6 +240,8 @@ export class BillsService {
           d.notes === undefined ? bill.notes : d.notes,
           id,
         );
+      // Desconto maior que subtotal + taxa daria total negativo (a transação desfaz a gravação).
+      if (this.get(id).totals.totalCents < 0) throw new AppError("Desconto maior que o valor da conta");
       return this.assertNotOverpaid(id);
     });
   }
@@ -218,10 +251,10 @@ export class BillsService {
   // -------------------------------------------------------------------------
 
   /** Cria uma comanda individual na conta (ex.: uma por pessoa da mesa). */
-  addTab(id: number, input: z.input<typeof addTabSchema>): Bill {
+  addTab(id: number, input: z.input<typeof addTabSchema>, viewer?: AuthUser): Bill {
     const d = addTabSchema.parse(input);
     this.assertOpen(id);
-    if (d.customerId) this.deps.customers.get(d.customerId);
+    if (d.customerId) this.deps.customers.get(d.customerId, viewer);
     this.db
       .prepare("INSERT INTO bill_tabs (bill_id, label, customer_id, created_at) VALUES (?, ?, ?, ?)")
       .run(id, d.label, d.customerId ?? null, nowIso());
@@ -425,8 +458,9 @@ export class BillsService {
   // -------------------------------------------------------------------------
   // Pré-conta (extrato para o cliente conferir antes de pagar)
   // -------------------------------------------------------------------------
-  receipt(id: number, tabId?: number): string {
-    const bill = this.get(id);
+  /** `role` = quem pede (mesmo corte do `get`: garçom/caixa só contas abertas ou de hoje). */
+  receipt(id: number, tabId?: number, role?: Role): string {
+    const bill = this.get(id, role);
     const part = tabId ? bill.parts.find((p) => p.tabId === tabId) : null;
     if (tabId && !part) throw new AppError(`A comanda ${tabId} não é desta conta`);
     const orders = part ? bill.orders.filter((o) => part.orderIds.includes(o.id)) : bill.orders;
@@ -539,8 +573,12 @@ export class BillsService {
     return bill;
   }
 
-  private toBill(r: Row): Bill {
-    const orders = this.deps.orders.list({ billId: r.id }).reverse(); // mais antigo primeiro
+  /** `role`: os pedidos são montados com o perfil de quem pede (corte e `viewFor`). */
+  private toBill(r: Row, role?: Role): Bill {
+    const orders = this.deps.orders
+      .list({ billId: r.id }, role)
+      .map((o) => (role ? this.deps.orders.viewFor(role, o) : o))
+      .reverse(); // mais antigo primeiro
     const valid = orders.filter((o) => o.status !== "cancelado");
     const fee = (subtotal: number) => Math.round((subtotal * r.service_fee_percent) / 100);
     const subtotalCents = valid.reduce((sum, o) => sum + o.totals.subtotalCents, 0);

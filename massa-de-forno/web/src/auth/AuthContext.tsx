@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { ApiError, api, getToken, setToken, setUnauthorizedHandler } from "../api/client";
+import { ApiError, api, getDeviceToken, getToken, setDeviceToken, setToken, setUnauthorizedHandler } from "../api/client";
 import type { LoginResponse, Role, User } from "../api/types";
 
 interface AuthState {
@@ -57,8 +57,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clear, restore]);
 
   const login = useCallback(async (username: string, password: string) => {
-    const r = await api<LoginResponse>("/auth/login", { method: "POST", body: { username, password } });
+    const deviceToken = getDeviceToken(username);
+    const r = await api<LoginResponse>("/auth/login", { method: "POST", body: { username, password, deviceToken } });
     setToken(r.token);
+    setDeviceToken(r.user.username, r.deviceToken);
     setUser(r.user);
     setRestoreError(null);
   }, []);

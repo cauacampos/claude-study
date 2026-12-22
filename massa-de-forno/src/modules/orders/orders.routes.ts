@@ -10,19 +10,36 @@ const advanceItemSchema = z.object({ from: z.enum(["na_fila", "em_preparo", "pro
 
 export function ordersRoutes(service: OrdersService): Router {
   const r = Router();
+  // Toda rota /:id: garçom, caixa e cozinha só alcançam pedido ativo, de hoje ou de conta de
+  // mesa do dia (ver OrdersService.assertVisible); senão 404, como no GET /orders/:id. Roda
+  // antes do allow() da rota: para quem não tem permissão, 403/404 revela só se o pedido é do dia.
+  r.param("id", (req, _res, next, value) => {
+    try {
+      service.assertVisible(idParam.parse(value), currentUser(req).role);
+      next();
+    } catch (err) {
+      next(err);
+    }
+  });
   // GET /orders?status=ativos&type=delivery&date=2026-12-21
+  // Quem não é gestão recebe só os pedidos ativos ou de hoje (ver OrdersService.list).
   r.get("/", allow(EVERYONE), (req, res) => {
-    res.json(service.list(req.query as Record<string, string>));
+    const role = currentUser(req).role;
+    res.json(service.list(req.query as Record<string, string>, role).map((o) => service.viewFor(role, o)));
   });
+  // Garçom, caixa e cozinha: só pedido ativo, de hoje ou de conta de mesa do dia (senão 404).
   r.get("/:id", allow(EVERYONE), (req, res) => {
-    res.json(service.get(idParam.parse(req.params.id)));
+    const role = currentUser(req).role;
+    res.json(service.viewFor(role, service.get(idParam.parse(req.params.id), role)));
   });
+  // Garçom/caixa: customerId de cliente inativo dá 404 (ver CustomersService.get).
   r.post("/", allow(FLOOR), (req, res) => {
-    res.status(201).json(service.create(req.body, currentUser(req).id));
+    const user = currentUser(req);
+    res.status(201).json(service.create(req.body, user.id, "equipe", user));
   });
   r.patch("/:id", allow(FLOOR), (req, res) => {
     assertCanDiscount(req, req.body);
-    res.json(service.update(idParam.parse(req.params.id), req.body));
+    res.json(service.update(idParam.parse(req.params.id), req.body, currentUser(req)));
   });
   r.post("/:id/items", allow(FLOOR), (req, res) => {
     res.status(201).json(service.addItem(idParam.parse(req.params.id), req.body));
@@ -37,7 +54,8 @@ export function ordersRoutes(service: OrdersService): Router {
   // Cozinha avança um item: na_fila -> em_preparo -> pronto -> entregue
   r.post("/:id/items/:itemId/advance", allow(EVERYONE), (req, res) => {
     const { from } = advanceItemSchema.parse(req.body ?? {});
-    res.json(service.advanceItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId), from));
+    const order = service.advanceItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId), from);
+    res.json(service.viewFor(currentUser(req).role, order));
   });
   // Envia os itens pendentes para a cozinha e devolve as comandas por setor
   r.post("/:id/send", allow(FLOOR), (req, res) => {
@@ -58,7 +76,7 @@ export function ordersRoutes(service: OrdersService): Router {
   });
   // Atalho: avança o pedido inteiro um passo (envia pendentes ou avança todos os itens)
   r.post("/:id/advance", allow(EVERYONE), (req, res) => {
-    res.json(service.advance(idParam.parse(req.params.id)));
+    res.json(service.viewFor(currentUser(req).role, service.advance(idParam.parse(req.params.id))));
   });
   // Comandas para impressão. ?batch=2 escolhe o envio (padrão: o último);
   // ?format=text devolve texto puro, pronto para a impressora.

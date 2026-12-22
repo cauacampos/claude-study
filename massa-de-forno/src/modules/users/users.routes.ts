@@ -3,6 +3,7 @@ import type { UsersService } from "./users.service.js";
 import { ADMIN } from "../../shared/auth.js";
 import { allow, currentUser, requireAuth } from "../../http/auth.js";
 import { idParam } from "../../shared/validation.js";
+import { clientIp } from "../../http/rate-limit.js";
 
 /** Rotas públicas de login + rotas do usuário logado. */
 export function authRoutes(service: UsersService): Router {
@@ -16,7 +17,7 @@ export function authRoutes(service: UsersService): Router {
     res.status(201).json(service.setup(req.body));
   });
   r.post("/login", (req, res) => {
-    res.json(service.login(req.body));
+    res.json(service.login(req.body, clientIp(req)));
   });
   r.post("/logout", requireAuth(service), (req, res) => {
     service.logout(req.token!);
@@ -26,7 +27,7 @@ export function authRoutes(service: UsersService): Router {
     res.json(service.get(currentUser(req).id));
   });
   r.post("/me/password", requireAuth(service), (req, res) => {
-    service.changeOwnPassword(currentUser(req), req.body);
+    service.changeOwnPassword(currentUser(req), req.body, req.token);
     res.status(204).end();
   });
   return r;
@@ -47,6 +48,11 @@ export function usersRoutes(service: UsersService): Router {
   });
   r.patch("/:id", (req, res) => {
     res.json(service.update(idParam.parse(req.params.id), req.body, currentUser(req)));
+  });
+  // Limpa os bloqueios de login do usuário (errou a senha demais, ou alguém errou por ele)
+  r.post("/:id/unlock", (req, res) => {
+    service.unlock(idParam.parse(req.params.id), currentUser(req));
+    res.status(204).end();
   });
   return r;
 }

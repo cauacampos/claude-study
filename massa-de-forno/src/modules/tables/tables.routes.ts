@@ -35,7 +35,8 @@ export function tablesRoutes(service: TablesService, bills: BillsService): Route
   });
   // Clientes sentaram: abre a conta da mesa (o primeiro pedido também abre sozinho)
   r.post("/:id/open", allow(FLOOR), (req, res) => {
-    res.status(201).json(bills.open(idParam.parse(req.params.id), req.body ?? {}, currentUser(req).id));
+    const user = currentUser(req);
+    res.status(201).json(bills.open(idParam.parse(req.params.id), req.body ?? {}, user.id, user));
   });
   // Conta aberta da mesa, com todos os pedidos e o total
   r.get("/:id/bill", allow(FLOOR), (req, res) => {

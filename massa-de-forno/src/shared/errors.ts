@@ -32,6 +32,18 @@ export class UnauthorizedError extends AppError {
   }
 }
 
+/** Muitas tentativas/requisições seguidas (força bruta, abuso das rotas públicas). */
+export class TooManyRequestsError extends AppError {
+  constructor(
+    message: string,
+    /** Segundos até poder tentar de novo (vai no header Retry-After). */
+    public readonly retryAfterSeconds?: number,
+  ) {
+    super(message, 429);
+    this.name = "TooManyRequestsError";
+  }
+}
+
 /** Usuário autenticado, mas sem permissão para a ação. */
 export class ForbiddenError extends AppError {
   constructor(message = "Seu perfil não tem permissão para esta ação") {

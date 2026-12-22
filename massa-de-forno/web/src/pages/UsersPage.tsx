@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Pencil, Search, UserPlus, Users } from "lucide-react";
+import { LockOpen, Pencil, Search, UserPlus, Users } from "lucide-react";
 import { api } from "../api/client";
 import type { Role, StaffUser } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -48,6 +48,21 @@ export function UsersPage() {
 
   // Só o dono mexe em contas de dono (regra da API).
   const canEdit = (u: StaffUser) => me!.role === "dono" || u.role !== "dono";
+
+  // Limpa os bloqueios de login (muitas senhas erradas). Mesma regra da API: dono/gerente,
+  // e conta de dono só pelo dono.
+  async function unlock(u: StaffUser) {
+    try {
+      await api(`/users/${u.id}/unlock`, { method: "POST" });
+      setError(null);
+      setNotice(
+        `Bloqueios de login de ${u.name} limpos. Se o bloqueio for da rede (muitas tentativas do mesmo lugar), ele termina sozinho em até 15 min.`,
+      );
+      setTimeout(() => setNotice(null), 8000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Não foi possível desbloquear");
+    }
+  }
 
   function saved(msg: string) {
     setEditing(null);
@@ -145,6 +160,15 @@ export function UsersPage() {
                     title={canEdit(u) ? "Editar" : "Só o dono altera outro dono"}
                   >
                     <Pencil size={16} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    onClick={() => unlock(u)}
+                    disabled={!canEdit(u)}
+                    aria-label={`Desbloquear login de ${u.name}`}
+                    title={canEdit(u) ? "Desbloquear login" : "Só o dono altera outro dono"}
+                  >
+                    <LockOpen size={16} />
                   </button>
                 </span>
               </li>

@@ -16,7 +16,10 @@ test("cadastro de clientes: telefone normalizado, único e busca por nome ou tel
   s.customers.create({ name: "Bruno" });
 
   assert.deepEqual(s.customers.list({ q: "sou" }).map((c) => c.name), ["Ana Souza"]);
-  assert.deepEqual(s.customers.list({ q: "9999-00" }).map((c) => c.name), ["Ana Souza"]);
+  // Telefone: só com 8 dígitos ou mais (pedaço curto de número não busca telefone)
+  assert.deepEqual(s.customers.list({ q: "99999-000" }).map((c) => c.name), ["Ana Souza"]);
+  assert.deepEqual(s.customers.list({ q: "(11) 99999-0000" }).map((c) => c.name), ["Ana Souza"]);
+  assert.deepEqual(s.customers.list({ q: "9999-00" }), []);
   assert.equal(s.customers.list().length, 2);
 });
 

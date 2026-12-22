@@ -12,7 +12,7 @@ import type { Order, Product, RestaurantTable } from "../../api/types";
 import { money, ORDER_STATUS_LABEL, since } from "../../lib/format";
 import { useNow, usePolling } from "../../lib/usePolling";
 import { itemCount, orderCode, STATUS_TONE } from "../dashboard-data";
-import { addLine, parseMoney, quantityOf, setNotes, setQuantity, lineTotal, type CartLine, type Choice } from "./cart";
+import { addLine, MAX_LINE_QUANTITY, parseMoney, quantityOf, setNotes, setQuantity, lineTotal, type CartLine, type Choice } from "./cart";
 import { ComboModal } from "./ComboModal";
 import { CustomerOrdersInbox } from "./CustomerOrdersInbox";
 import { emptyForm, OrderPanel, type OrderForm } from "./OrderPanel";
@@ -276,6 +276,8 @@ export function PosPage() {
       {combo && (
         <ComboModal
           product={combo}
+          maxQuantity={MAX_LINE_QUANTITY}
+          notesMaxLength={200}
           onClose={() => setCombo(null)}
           onAdd={(quantity, choices, notes) => {
             add(combo, quantity, choices, notes);

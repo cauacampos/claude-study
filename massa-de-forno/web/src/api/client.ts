@@ -30,6 +30,22 @@ export function setToken(token: string | null) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+/**
+ * "Aparelho conhecido": a API devolve um `deviceToken` a cada login certo; ele vai no
+ * próximo login do mesmo usuário e deixa este aparelho entrar mesmo quando alguém está
+ * errando a senha desse usuário de propósito em outro lugar. Uma chave por usuário. Não é
+ * login (sozinho não entra em nada), por isso fica guardado ao sair.
+ */
+const deviceKey = (username: string) => `mdf.device.${username.trim().toLowerCase()}`;
+
+export function getDeviceToken(username: string) {
+  return localStorage.getItem(deviceKey(username)) ?? undefined;
+}
+
+export function setDeviceToken(username: string, token: string) {
+  localStorage.setItem(deviceKey(username), token);
+}
+
 type Query = Record<string, string | number | boolean | undefined | null>;
 
 export async function api<T>(

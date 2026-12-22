@@ -3,7 +3,12 @@ import { Bike, ChefHat, MessageSquare, ShoppingBag, Trash2, UserRound, UtensilsC
 import { api } from "../../api/client";
 import type { Customer, OrderType, RestaurantTable } from "../../api/types";
 import { money } from "../../lib/format";
-import { choicesLabel, lineTotal, unitPrice, type CartLine } from "./cart";
+import { choicesLabel, lineTotal, MAX_LINE_QUANTITY, unitPrice, type CartLine } from "./cart";
+
+/** Tamanhos máximos dos textos: os mesmos da API (ORDER_LIMITS em orders.service.ts). */
+export const ORDER_TEXT_LIMITS = { customerName: 80, customerPhone: 20, deliveryAddress: 303, orderNotes: 300, itemNotes: 200 };
+/** Busca no cadastro de clientes: a API exige ao menos 3 letras ou números para garçom/caixa. */
+const MIN_CUSTOMER_SEARCH = 3;
 import { Stepper } from "./Stepper";
 
 /** Taxa de serviço padrão da conta da mesa (a conta pode mudar; o valor final sai na conta). */
@@ -149,6 +154,7 @@ export function OrderPanel(props: {
                   inputMode="tel"
                   autoComplete="tel"
                   value={form.customerPhone}
+                  maxLength={ORDER_TEXT_LIMITS.customerPhone}
                   onChange={(e) => set({ customerPhone: e.target.value })}
                   placeholder="(11) 99999-0000"
                 />
@@ -158,6 +164,7 @@ export function OrderPanel(props: {
                 <input
                   autoComplete="street-address"
                   value={form.deliveryAddress}
+                  maxLength={ORDER_TEXT_LIMITS.deliveryAddress}
                   onChange={(e) => set({ deliveryAddress: e.target.value })}
                   placeholder="Rua, número, complemento"
                 />
@@ -178,6 +185,7 @@ export function OrderPanel(props: {
             <span>Observação do pedido</span>
             <input
               value={form.notes}
+              maxLength={ORDER_TEXT_LIMITS.orderNotes}
               onChange={(e) => set({ notes: e.target.value })}
               placeholder={form.type === "delivery" ? "ex.: troco para R$ 100" : "ex.: aniversário, trazer junto"}
             />
@@ -217,6 +225,7 @@ export function OrderPanel(props: {
                       small
                       value={l.quantity}
                       label={l.product.name}
+                      canAdd={l.quantity < MAX_LINE_QUANTITY}
                       onChange={(n) => props.onQuantity(l.key, n)}
                     />
                   </div>
@@ -296,6 +305,7 @@ function NoteEditor({ initial, onSave }: { initial: string; onSave: (n: string) 
       <input
         autoFocus
         value={value}
+        maxLength={ORDER_TEXT_LIMITS.itemNotes}
         onChange={(e) => setValue(e.target.value)}
         placeholder="ex.: sem cebola, bem passado"
         aria-label="Observação do item"
@@ -308,20 +318,30 @@ function NoteEditor({ initial, onSave }: { initial: string; onSave: (n: string) 
 /** Nome do cliente com busca no cadastro (preenche telefone e endereço). */
 function CustomerField({ form, set }: { form: OrderForm; set: (p: Partial<OrderForm>) => void }) {
   const [results, setResults] = useState<Customer[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const timer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     window.clearTimeout(timer.current);
     const q = form.customerName.trim();
-    if (form.customerId || q.length < 2) {
+    // Mesma regra da API: contam só letras e números (telefone busca com 8+ dígitos).
+    if (form.customerId || q.replace(/[^\p{L}\p{N}]/gu, "").length < MIN_CUSTOMER_SEARCH) {
       setResults([]);
+      setSearchError(null);
       return;
     }
     timer.current = window.setTimeout(() => {
       api<Customer[]>("/customers", { query: { q } })
-        .then((r) => setResults(r.slice(0, 6)))
-        .catch(() => setResults([]));
+        .then((r) => {
+          setResults(r.slice(0, 6));
+          setSearchError(null);
+        })
+        .catch((err: unknown) => {
+          // Ex.: limite de buscas (429). Avisar, para ninguém cadastrar o cliente de novo.
+          setResults([]);
+          setSearchError(err instanceof Error ? err.message : "Não foi possível buscar clientes.");
+        });
     }, 250);
     return () => window.clearTimeout(timer.current);
   }, [form.customerName, form.customerId]);
@@ -344,6 +364,7 @@ function CustomerField({ form, set }: { form: OrderForm; set: (p: Partial<OrderF
           <UserRound size={16} aria-hidden className="muted" />
           <input
             value={form.customerName}
+            maxLength={ORDER_TEXT_LIMITS.customerName}
             onChange={(e) => {
               // Mexeu no nome de um cliente escolhido do cadastro: é outro cliente, então
               // telefone e endereço dele não valem mais.
@@ -356,7 +377,7 @@ function CustomerField({ form, set }: { form: OrderForm; set: (p: Partial<OrderF
             }}
             onFocus={() => setOpen(true)}
             onBlur={() => setTimeout(() => setOpen(false), 150)}
-            placeholder="Nome (busca no cadastro)"
+            placeholder="Nome ou telefone com DDD (busca no cadastro)"
             role="combobox"
             aria-expanded={open && results.length > 0}
             aria-autocomplete="list"
@@ -364,6 +385,11 @@ function CustomerField({ form, set }: { form: OrderForm; set: (p: Partial<OrderF
           {form.customerId && <span className="chip chip--ok">cadastrado</span>}
         </span>
       </label>
+      {searchError && (
+        <small className="muted" role="alert">
+          Busca de clientes indisponível: {searchError}
+        </small>
+      )}
       {open && results.length > 0 && (
         <ul className="combobox__list" role="listbox">
           {results.map((c) => (

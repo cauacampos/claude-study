@@ -45,6 +45,32 @@ senha `massa123` — só para desenvolvimento).
 
 Outros comandos: `npm test` (testes), `npm run typecheck` (checagem de tipos).
 
+**IP do cliente e proxy (`TRUST_PROXY`)**. Os limites de login e das rotas públicas contam por
+IP. Quem fica na frente da API (o proxy `/api` do Vite, um nginx) repassa o IP real no header
+`X-Forwarded-For`, mas qualquer um pode mandar esse header inventado; por isso a API só
+acredita nele quando vem de um proxy confiável:
+- **Padrão (`loopback`)**: só confia no header quando quem conecta é o próprio computador
+  (`127.0.0.1`/`::1`): o proxy do Vite (que manda o header, `xfwd: true` em
+  `web/vite.config.ts`) ou um nginx na mesma máquina. Quem conecta de fora e manda o header é
+  ignorado: vale o IP da conexão.
+- `TRUST_PROXY=false` (ou `0`): nunca confia (sempre o IP da conexão).
+- `TRUST_PROXY=true`: tratado como `loopback` (confiar em tudo deixaria qualquer um escolher
+  o próprio IP e fugir do limite de tentativas).
+- `TRUST_PROXY=2`: quantidade de proxies na frente; ou uma lista de IPs/redes dos proxies:
+  `TRUST_PROXY=10.0.0.5,10.0.1.0/24`. Valor inválido impede a API de subir, com mensagem.
+- **nginx**: use `proxy_set_header X-Forwarded-For $remote_addr;` (sobrescreve o header que o
+  cliente mandou, em vez de `$proxy_add_x_forwarded_for`, que o acrescentaria). Com o nginx na
+  mesma máquina, o padrão já serve; em outra máquina, ponha o IP dele em `TRUST_PROXY`.
+- **Túnel ou proxy local (ngrok, cloudflared e afins)**: ele conecta na API pelo
+  `127.0.0.1`, então o padrão `loopback` acredita no `X-Forwarded-For` que ele repassa. Só use
+  assim se o túnel **sobrescrever** esse header com o IP real de quem chamou (se ele repassar o
+  header que veio da internet, qualquer um escolhe o próprio IP e foge dos limites). Se não
+  tiver certeza, use `TRUST_PROXY=false`: aí todos que chegam pelo túnel contam como um IP só
+  (o do túnel), o que é seguro mas divide os limites entre todos (ver o 429 em IP
+  compartilhado, em "Pedido pelo QR code da mesa").
+- IPv6 conta pela rede `/64` (um aparelho costuma ter a faixa inteira) e IPv4 escrito como
+  IPv6 (`::ffff:1.2.3.4`) vira o IPv4.
+
 ## Telas (web)
 
 Projeto separado em `web/` (React 19 + Vite + TypeScript), que conversa com a API. Com a API
@@ -241,6 +267,8 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   acesso; **Novo usuário** (nome, usuário, perfil e senha inicial) e editar (nome, perfil, nova
   senha, ativar/desativar). As regras da API aparecem na tela: só o dono cria ou altera outro
   dono, e ninguém muda o próprio perfil nem se desativa. Usuário desativado não entra.
+  Botão de cadeado **Desbloquear login** em cada usuário (limpa as tentativas erradas; conta
+  de dono só pelo dono).
 - **Painel** (`/painel`, atualiza sozinho a cada 15 s):
   - indicadores: faturamento de hoje com a variação sobre ontem (só dono/gerente; para os
     outros, mesas ocupadas), pedidos em andamento (e quantos estão prontos) e aguardando
@@ -293,8 +321,66 @@ Em um banco vazio (sem seed), o primeiro usuário é criado com `POST /auth/setu
 Regras de segurança:
 - A senha é guardada com **scrypt** (hash + sal) e nunca volta na API. Do token também só
   guardamos o hash.
-- Usuário ou senha errados dão a mesma mensagem (não revela quais usuários existem).
-- Desativar um usuário ou trocar sua senha derruba os logins abertos dele.
+- Usuário ou senha errados dão a mesma mensagem (não revela quais usuários existem), e o
+  usuário que não existe também passa pelo scrypt (contra um hash fictício): a demora da
+  resposta não entrega quem existe.
+- **Limite de tentativas** (contra força bruta), sem deixar que alguém tranque um colega
+  errando a senha dele de propósito (padrão "aparelho conhecido" da OWASP):
+  - **Usuário + IP**: 5 falhas seguidas (usuário exista ou não) bloqueiam essa combinação por
+    15 min. Acertar a senha zera esse contador.
+  - **Usuário, de qualquer IP**: 10 falhas em 15 min bloqueiam os logins desse usuário que
+    **não** vêm de um aparelho conhecido. Acertar a senha não zera este (senão o acerto do
+    dono liberaria quem ataca de vários IPs). As falhas feitas de um aparelho conhecido também
+    contam aqui (pegam o ataque espalhado), mas não barram o próprio aparelho.
+  - **IP**: 20 falhas em 15 min bloqueiam o IP (maior porque a equipe sai pelo mesmo IP).
+  - **Aparelho conhecido**: todo login certo devolve um `deviceToken` (aleatório; a API guarda
+    só o hash, ligado ao usuário). A tela o grava no `localStorage` (`mdf.device.<usuário>`;
+    sair não apaga, porque sozinho ele não entra em nada), troca pelo novo a cada login certo
+    e o manda no corpo do próximo login (`{ username, password, deviceToken }`). Com um
+    `deviceToken` válido daquele usuário, os bloqueios por usuário, usuário + IP e IP não
+    barram: o dono entra do aparelho de sempre mesmo com alguém errando a senha dele em outro
+    lugar. Limite próprio: 5 falhas por usuário + aparelho bloqueiam esse aparelho por 15 min
+    e ele deixa de valer. A cada login o aparelho recebe um token novo; até 10 aparelhos por
+    usuário (o mais antigo sai); cada um vale **30 dias** (`DEVICE_TTL_DAYS`).
+  - **Token de aparelho que não vale** (bloqueado, vencido, inventado ou de outro usuário): é
+    ignorado e o login segue o caminho comum, com os limites de usuário + IP, usuário e IP.
+    Nunca dá 429 só por causa do aparelho; com a senha certa e sem outro bloqueio, entra e
+    recebe um aparelho novo.
+  - **Aparelhos esquecidos**: quando o dono/gerente redefine a senha de alguém ou o desativa,
+    todos os aparelhos conhecidos dele deixam de valer. Na troca da **própria** senha, fica só
+    o aparelho atual (o `deviceToken` mandado no corpo de `POST /auth/me/password`, se vier).
+  - Bloqueado, o login responde **429** "Muitas tentativas. Tente de novo em N min." (com
+    `Retry-After`), mesmo com a senha certa.
+  - **Desbloquear**: `POST /users/:id/unlock` (dono/gerente; conta de dono só pelo dono), ou o
+    botão de cadeado na tela de Usuários, limpa os bloqueios por usuário, usuário + IP e
+    usuário + aparelho. O bloqueio de um IP inteiro não é do usuário e fica (aparelho conhecido
+    já passa por cima dele). **Pendente (Etapa B)**: registrar quem desbloqueou e quando, na
+    trilha de auditoria.
+  - **Em memória** (escolha pela simplicidade, sem mudar o banco): contadores e aparelhos
+    conhecidos zeram quando a API reinicia (todo mundo volta a ser "aparelho novo" até o
+    próximo login certo). Cada mapa guarda no máximo 10.000 chaves. Chave nova com o mapa
+    cheio: saem primeiro as vencidas, depois as que não estão bloqueadas (da mais antiga para
+    a mais nova); **um bloqueio ativo nunca sai** (senão quem ataca lotaria o mapa com chaves
+    inventadas para apagar o bloqueio). Se só sobrarem bloqueios, a falha nova não cabe e a
+    tentativa leva 429 (vale também para os limites de `/public`). A contagem por usuário de
+    quem **existe** fica num mapa à parte, sem esse teto (o tamanho dele é o número de
+    usuários): lotar o mapa com nomes inventados não apaga as falhas já contadas do dono.
+    Nomes que não existem continuam no mapa com teto. A faxina dos vencidos roda
+    no máximo uma vez por minuto. Um servidor só; com vários processos, cada um teria os seus
+    contadores.
+  - Usuário com mais de 40 caracteres ou senha com mais de 200 é recusado na validação (400).
+- Desativar um usuário ou um gerente trocar a senha dele derruba todos os logins abertos dele
+  e esquece os aparelhos conhecidos dele. Trocar a **própria** senha (`POST /auth/me/password`,
+  `{ currentPassword, newPassword, deviceToken? }`) derruba os outros logins e mantém o login
+  e o aparelho conhecido em que a troca foi feita.
+- A cada login, as sessões já vencidas são apagadas do banco.
+- Cabeçalhos em todas as respostas: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none';
+  frame-ancestors 'none'` (a API só devolve JSON/texto) e sem `X-Powered-By`. Login e rotas
+  logadas respondem com `Cache-Control: no-store`. As telas têm
+  `<meta name="referrer" content="no-referrer">` (o link do QR, que tem o código da mesa, não
+  vaza para outros sites). **Pendente**: CSP das telas (fica para quando houver o servidor que
+  entrega o `web/` em produção).
 - **Desconto só por dono/gerente**, em qualquer lugar (pedido, conta da mesa, fechamento).
 - Cada pedido guarda quem o lançou (`createdBy`) e cada conta de mesa quem a abriu (`openedBy`).
 
@@ -472,17 +558,66 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 ### Clientes
 - Cadastro com nome, telefone (guardado só com dígitos e único), e-mail, endereço de entrega,
   complemento, aniversário e observações (ex.: alergias).
-- Busca por nome ou telefone: `GET /customers?q=ana` ou `?q=99999`.
-- `GET /customers/:id` traz o **histórico**: compras, total gasto, ticket médio, última compra
-  e fiado em aberto.
+- Busca por nome ou telefone: `GET /customers?q=ana` ou `?q=11999990000`. O telefone só entra
+  na busca com **8 dígitos ou mais** (pedaço curto de número casaria com muita gente); `%` e
+  `_` digitados são texto, não curinga.
+- **Garçom e caixa** precisam digitar ao menos 3 letras ou números (espaços e símbolos não
+  contam; sem isso, 400 "Digite ao menos 3 letras ou números para buscar"), recebem no máximo
+  **10** clientes e só os ativos (`includeInactive` é ignorado): veem o cliente que estão
+  atendendo, não a base inteira. Dono e gerente listam todos, inclusive inativos. O texto da
+  busca (`q`) tem no máximo 80 caracteres (400 acima disso).
+- **Limite de buscas**: garçom e caixa fazem no máximo **60 buscas por minuto** cada um
+  (`STAFF_SEARCHES_PER_MINUTE`, contado por usuário; busca recusada por ser curta também conta).
+  Passou disso, **429** "Muitas buscas de clientes. Tente de novo em N s." (com `Retry-After`).
+  Dono e gerente não têm limite. Contador em memória (zera ao reiniciar a API).
+- **Telefone repetido** (cadastrar ou editar): 409. Garçom e caixa recebem só "Telefone já
+  cadastrado"; dono e gerente recebem também o nome e o id do cliente que já tem o número.
+- **O que cada perfil recebe** (minimização, LGPD), em todas as rotas de cliente (buscar, ver,
+  cadastrar e editar):
+  - **Garçom e caixa**: só o que o atendimento usa: `id`, `name`, `phone`, `address` e
+    `addressNotes` (nome para chamar, telefone e endereço para o delivery). Nada de e-mail,
+    aniversário, observações, situação nem histórico. Cliente **inativo** é como se não
+    existisse: 404 em `GET`/`PATCH /customers/:id` e em `/loyalty/customers/:id` (e
+    `/rewards`). O cartão fidelidade (carimbos e prêmios) continua em
+    `GET /loyalty/customers/:id`, para o resgate; a tela ainda não o mostra.
+  - **Dono e gerente**: o cadastro inteiro, inclusive inativos, e o **histórico** em
+    `GET /customers/:id`: compras, total gasto, ticket médio, última compra e fiado em aberto.
+- Tamanhos máximos: nome 80, telefone 20, e-mail 120, endereço 200, complemento 100,
+  observações 300.
 - Pedido com `customerId`: nome, telefone e (no delivery) endereço vêm do cadastro quando não
-  são informados.
+  são informados. Garçom e caixa só ligam o pedido (`POST /orders`, `PATCH /orders/:id`) a
+  cliente **ativo**: inativo dá 404, como nas rotas de cliente.
 
 ### Pedidos
 - Tipos: `mesa` (pago pela conta da mesa), `balcao` e `delivery` (pagos pedido a pedido).
 - **Delivery só é registrado** (endereço, telefone, taxa de entrega). Chamar entregador é
   feito **fora** do sistema.
 - O preço do item é "congelado" no momento do pedido.
+- Limites dos pedidos da equipe: até 99 unidades por item; nome do cliente 80, telefone 20,
+  endereço de entrega 303 (endereço + " - " + complemento do cadastro), observação do pedido
+  300, do item 200, motivo de cancelamento/recusa 200. Na conta da mesa: nome 80, observação
+  300, nome da comanda 40.
+- Desconto (no pedido ou na conta da mesa) não pode passar do subtotal + taxas: o total nunca
+  fica negativo.
+- O perfil **cozinha** recebe os pedidos (`GET /orders`, `GET /orders/:id` e as respostas de
+  avançar o preparo) com `customerId`, `customerPhone` e `deliveryAddress` em `null`: ela vê o
+  nome, não o cadastro, o contato nem o endereço do cliente. A tela da cozinha usa
+  `/kitchen/queue`, que não muda.
+- **Quem não é gestão** (garçom, caixa e cozinha) só recebe pedidos **ativos, criados hoje ou
+  fechados hoje** (fuso do restaurante; o balcão das 23h pago à 0h30 continua visível), não o histórico com nomes, telefones e endereços de clientes:
+  - `GET /orders`: os outros filtros (`status`, `type`, `date`) valem por cima disso. Exceção:
+    `?billId=` de uma conta de mesa **aberta ou aberta hoje** traz todos os pedidos dela, mesmo
+    os de outro dia (conta que começou ontem ou absorveu a de outra mesa).
+  - `GET /orders/:id` e **toda ação por id** (`/advance`, `/items/:itemId/advance`, `/send`,
+    `/deliver`, `/tickets`, `PATCH`...): mesmo corte (pedido ativo, de hoje ou de conta de mesa
+    do dia); fora dele, 404. Trocar o id na URL não lê nem mexe em pedido antigo.
+  - **Contas de mesa** (`/bills`): garçom e caixa só recebem contas **abertas, abertas hoje
+    ou fechadas hoje** (fuso do restaurante; dá para reimprimir a pré-conta que virou a meia-noite). `GET /bills` não traz as outras (os filtros valem por cima disso) e
+    `GET /bills/:id`, `/bills/:id/receipt` e as demais rotas `/bills/:id/...` dão 404. Os pedidos dentro da conta passam pelo
+    mesmo corte e pelo que o perfil pode ver. As telas (mesas, caixa, painel) só pedem contas
+    abertas, então nada muda para elas. Abrir conta, editar a conta e criar comanda com
+    `customerId` de cliente inativo dá 404 para garçom e caixa (como no pedido).
+  - Dono e gerente veem todos os pedidos e todas as contas.
 
 ### Pedido pelo QR code da mesa (cliente, sem login)
 - Cada mesa tem um **código secreto** aleatório (`tables.qr_token`), que vai no link do QR
@@ -511,6 +646,28 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   nas últimas 2 h numa conta que ficou vazia e foi cancelada), os itens, o total e a situação
   (`aguardando`, `na_cozinha`, `pronto`, `entregue`, `fechado` ou `recusado`). Nada da equipe
   (quem lançou, custos) aparece, nem o que clientes de visitas anteriores pediram.
+- Limites (em memória; zeram ao reiniciar a API), por IP do aparelho:
+  - **Códigos inválidos**: 30 respostas 404 de código de mesa (código que não existe, formato
+    errado, mesa inativa) por minuto por IP. Passou disso, o IP leva 429 em todo
+    `/public/tables/...` até o minuto acabar, inclusive com o código certo (senão a diferença
+    404 x 429 entregaria o acerto). Quem usa um código válido não gasta este limite: só conta o
+    404 marcado no ponto que valida o código; o 404 de produto inexistente num pedido feito com
+    código válido não conta.
+  - **A troca deste limite**: fechar o "oráculo" (ninguém testa milhares de códigos para achar
+    um que vale) tem um custo: o limite é por IP, e num **IP compartilhado** (Wi-Fi do
+    restaurante, rede do celular com CGNAT, `TRUST_PROXY=false` atrás de um túnel) os erros de
+    um aparelho contam para todos. Se alguém nessa rede chutar 30 códigos em um minuto (ou
+    muitos clientes abrirem um link de QR quebrado/antigo), todos os clientes daquele IP levam
+    429 no QR até o minuto acabar e precisam chamar o garçom. Por isso o limite é folgado
+    (30/min) e dura só 1 minuto; trocar o código de uma mesa (`POST /tables/:id/qr-code`) faz
+    os QR impressos antigos darem 404, então reimprima logo.
+  - **Código válido**: 120 requisições por minuto por IP + código.
+  - **Pedido**: 10 envios por minuto por IP + código (mesmo os recusados por dados inválidos).
+  - **Cardápio** (`/public/menu`): 300 por minuto por IP.
+  - Passou do limite: 429 com mensagem (ex.: "Muitos pedidos seguidos. Aguarde um minuto ou
+    chame o garçom.") e `Retry-After`. O código só vira chave do limite depois de validado (formato
+    e mesa existente). Atrás de proxy, veja `TRUST_PROXY` em "Como rodar".
+- Respostas de `/public/tables/...` levam `Cache-Control: no-store`.
 - Enquanto houver pedido do QR não enviado, a conta da mesa não fecha (como qualquer pedido
   não entregue): o garçom envia ou recusa.
 
@@ -665,11 +822,12 @@ Simplificações a saber:
 | GET | `/public/tables/:código/orders?ids=` | cliente acompanha os pedidos que fez (público) |
 | GET | `/auth/setup` | `{available}`: se o primeiro acesso ainda está liberado (público) |
 | POST | `/auth/setup` | primeiro acesso: cria o dono (público, só com banco vazio) |
-| POST | `/auth/login` | entrar e receber o token (público) |
+| POST | `/auth/login` | entrar: `{ username, password, deviceToken? }` -> token + `deviceToken` (público) |
 | POST | `/auth/logout` | sair (invalida o token) |
 | GET | `/auth/me` · POST `/auth/me/password` | meu usuário / trocar minha senha |
 | GET/POST | `/users` | listar / criar usuário (dono e gerente) |
 | GET/PATCH | `/users/:id` | ver / editar (nome, perfil, ativo, senha) |
+| POST | `/users/:id/unlock` | desbloquear o login (limpa as tentativas erradas; dono e gerente) |
 | GET/POST | `/ingredients` | listar (`?lowStock=true`) / criar insumo |
 | GET/PATCH | `/ingredients/:id` | ver / editar |
 | GET/POST | `/ingredients/:id/movements` | histórico / registrar entrada, saída, ajuste (aceita `unit`) |
@@ -699,7 +857,7 @@ Simplificações a saber:
 | POST | `/tables/:id/status` | marcar `livre`, `reservada` ou `inativa` (sem conta aberta) |
 | POST | `/tables/:id/open` | clientes sentaram: abre a conta da mesa |
 | GET | `/tables/:id/bill` | conta aberta da mesa, com pedidos e total |
-| GET | `/bills` | listar contas (`?status=aberta&tableId=1&date=`) |
+| GET | `/bills` | listar contas (`?status=aberta&tableId=1&date=`; fora da gestão, só abertas ou de hoje) |
 | GET/PATCH | `/bills/:id` | ver / editar (cliente, taxa de serviço, desconto) |
 | POST | `/bills/:id/tabs` | criar comanda individual |
 | POST | `/bills/:id/pay` | pagamento parcial (da conta ou de uma comanda) |
@@ -711,9 +869,9 @@ Simplificações a saber:
 | POST | `/bills/:id/transfer` | transferir a conta para outra mesa |
 | POST | `/bills/:id/move-orders` | mover pedidos para outra mesa (dividir) |
 | GET/POST | `/customers` | buscar (`?q=`) / cadastrar cliente |
-| GET/PATCH | `/customers/:id` | ver com histórico / editar |
-| GET/POST | `/orders` | listar (`?status=ativos&type=delivery&date=2026-12-21`) / abrir pedido |
-| GET/PATCH | `/orders/:id` | ver / editar dados (cliente; desconto e taxa só em balcão/delivery) |
+| GET/PATCH | `/customers/:id` | ver (gestão: cadastro + histórico; garçom/caixa: só contato) / editar |
+| GET/POST | `/orders` | listar (`?status=ativos&type=delivery&date=2026-12-21`; fora da gestão, só ativos ou de hoje) / abrir pedido |
+| GET/PATCH | `/orders/:id` | ver (fora da gestão, só ativo, de hoje ou de conta de mesa do dia) / editar dados (cliente; desconto e taxa só em balcão/delivery) |
 | POST | `/orders/:id/items` | adicionar item (combo: com `choices`) |
 | DELETE | `/orders/:id/items/:itemId` | remover item pendente |
 | POST | `/orders/:id/items/:itemId/cancel` | cancelar item já enviado (dono/gerente) |
