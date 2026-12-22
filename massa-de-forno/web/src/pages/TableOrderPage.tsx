@@ -7,6 +7,7 @@ import { Logo } from "../components/Logo";
 import { MenuBrowser } from "../components/MenuBrowser";
 import { Modal } from "../components/Modal";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { PrivacyLink } from "./PrivacyNoticePage";
 import { money } from "../lib/format";
 import { usePolling } from "../lib/usePolling";
 import { addLine, choicesLabel, lineKey, lineTotal, quantityOf, setQuantity, type CartLine, type Choice } from "./pos/cart";
@@ -241,6 +242,7 @@ export function TableOrderPage() {
             );
           }}
         />
+        <PrivacyLink newTab className="privacy-link--table" />
       </main>
 
       <button type="button" className="order-bar" onClick={() => setCartOpen(true)} hidden={count === 0 || cartOpen}>

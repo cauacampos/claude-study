@@ -13,7 +13,7 @@ import { normalizeUsername, passwordError, usernameError } from "../lib/validati
  * Depois disso a equipe é cadastrada pelo dono/gerente na tela Usuários.
  */
 export function SetupPage() {
-  const { user, login } = useAuth();
+  const { user, adoptSession } = useAuth();
   const navigate = useNavigate();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [name, setName] = useState("");
@@ -47,8 +47,10 @@ export function SetupPage() {
     setSending(true);
     try {
       const u = normalizeUsername(username);
+      // O setup já abre a sessão (cookie): usa ela, sem um segundo login (que deixaria a
+      // primeira sessão órfã no banco até vencer).
       await api("/auth/setup", { method: "POST", body: { name: name.trim(), username: u, password } });
-      await login(u, password);
+      await adoptSession();
       navigate("/painel", { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível criar a conta");

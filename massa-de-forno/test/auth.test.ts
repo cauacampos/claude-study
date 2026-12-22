@@ -84,7 +84,9 @@ test("gerente não cria dono; usuário desativado perde o acesso", () => {
   s.users.update(garcom.id, { active: false }, gerente);
   assert.throws(() => s.users.authenticate(token), /Login inválido/);
   assert.throws(() => s.users.login({ username: "ana", password: PASSWORD }), /desativado/);
-  assert.throws(() => s.users.update(gerente.id, { active: false }, gerente), /próprio usuário/);
+  // Conta de gerente (inclusive a própria) só o dono altera; o dono não se desativa.
+  assert.throws(() => s.users.update(gerente.id, { active: false }, gerente), /Só o dono/);
+  assert.throws(() => s.users.update(dono.id, { active: false }, dono), /próprio usuário/);
 });
 
 test("primeiro acesso: GET /auth/setup diz se dá para criar o dono", async () => {

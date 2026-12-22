@@ -49,7 +49,9 @@ export function ordersRoutes(service: OrdersService): Router {
   });
   // Cancela item já enviado (não cobra; insumo usado não volta): só gerência
   r.post("/:id/items/:itemId/cancel", allow(ADMIN), (req, res) => {
-    res.json(service.cancelItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId), req.body));
+    res.json(
+      service.cancelItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId), req.body, currentUser(req).id),
+    );
   });
   // Cozinha avança um item: na_fila -> em_preparo -> pronto -> entregue
   r.post("/:id/items/:itemId/advance", allow(EVERYONE), (req, res) => {
@@ -63,7 +65,7 @@ export function ordersRoutes(service: OrdersService): Router {
   });
   // Pedido do QR code que o garçom não vai enviar (brincadeira, mesa errada): { "reason": "..." }
   r.post("/:id/reject", allow(FLOOR), (req, res) => {
-    res.json(service.rejectCustomerOrder(idParam.parse(req.params.id), req.body));
+    res.json(service.rejectCustomerOrder(idParam.parse(req.params.id), req.body, currentUser(req).id));
   });
   // Garçom serve o que está pronto
   // Resgate de prêmio de fidelidade: { "rewardId": 3 }
@@ -91,10 +93,10 @@ export function ordersRoutes(service: OrdersService): Router {
   });
   r.post("/:id/close", allow(CASHIER), (req, res) => {
     assertCanDiscount(req, req.body);
-    res.json(service.close(idParam.parse(req.params.id), req.body));
+    res.json(service.close(idParam.parse(req.params.id), req.body, currentUser(req).id));
   });
   r.post("/:id/cancel", allow(ADMIN), (req, res) => {
-    res.json(service.cancel(idParam.parse(req.params.id), req.body));
+    res.json(service.cancel(idParam.parse(req.params.id), req.body, currentUser(req).id));
   });
   return r;
 }

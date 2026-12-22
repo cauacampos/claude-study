@@ -4,6 +4,7 @@ import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { formatLocalDateTime, localParts, minutesBetween, nowIso, today } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
 import type { IngredientsService } from "../ingredients/ingredients.service.js";
+import type { AuditService } from "../audit/audit.service.js";
 import type { LoyaltyReward, LoyaltyService } from "../loyalty/loyalty.service.js";
 import type { ProductsService } from "../products/products.service.js";
 import type { TablesService } from "../tables/tables.service.js";
@@ -342,6 +343,7 @@ export class OrdersService {
       receivables: ReceivablesService;
       customers: CustomersService;
       loyalty: LoyaltyService;
+      audit: AuditService;
     },
   ) {}
 
@@ -516,26 +518,35 @@ export class OrdersService {
     if (changesTotal && (d.discountCents ?? o.totals.discountCents) > maxDiscount) {
       throw new AppError("Desconto maior que o valor do pedido");
     }
-    this.db
-      .prepare(
-        `UPDATE orders SET tab_id = ?, customer_id = ?, customer_name = ?, customer_phone = ?, delivery_address = ?,
-                           delivery_fee_cents = ?, service_fee_percent = ?, discount_cents = ?, notes = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
-        d.tabId === undefined ? o.tabId : d.tabId,
-        d.customerId === undefined ? o.customerId : d.customerId,
-        d.customerName === undefined ? o.customerName : d.customerName,
-        d.customerPhone === undefined ? o.customerPhone : d.customerPhone,
-        d.deliveryAddress ?? o.deliveryAddress,
-        d.deliveryFeeCents ?? o.totals.deliveryFeeCents,
-        d.serviceFeePercent ?? o.serviceFeePercent,
-        d.discountCents ?? o.totals.discountCents,
-        d.notes === undefined ? o.notes : d.notes,
-        nowIso(),
-        id,
-      );
-    return this.get(id);
+    return transaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE orders SET tab_id = ?, customer_id = ?, customer_name = ?, customer_phone = ?, delivery_address = ?,
+                             delivery_fee_cents = ?, service_fee_percent = ?, discount_cents = ?, notes = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          d.tabId === undefined ? o.tabId : d.tabId,
+          d.customerId === undefined ? o.customerId : d.customerId,
+          d.customerName === undefined ? o.customerName : d.customerName,
+          d.customerPhone === undefined ? o.customerPhone : d.customerPhone,
+          d.deliveryAddress ?? o.deliveryAddress,
+          d.deliveryFeeCents ?? o.totals.deliveryFeeCents,
+          d.serviceFeePercent ?? o.serviceFeePercent,
+          d.discountCents ?? o.totals.discountCents,
+          d.notes === undefined ? o.notes : d.notes,
+          nowIso(),
+          id,
+        );
+      this.recordDiscount(id, o.totals.discountCents, d.discountCents, viewer?.id ?? null);
+      return this.get(id);
+    });
+  }
+
+  /** Trilha: desconto do pedido mudou (quem, de quanto para quanto). */
+  private recordDiscount(orderId: number, fromCents: number, toCents: number | undefined, actorId: number | null): void {
+    if (toCents === undefined || toCents === fromCents) return;
+    this.deps.audit.record({ userId: actorId, action: "desconto.pedido", entity: "pedido", entityId: orderId, details: { fromCents, toCents } });
   }
 
   /** Adiciona um item (fica "pendente" até ser enviado à cozinha com /send). */
@@ -650,7 +661,7 @@ export class OrdersService {
    * Cancela um item (inclusive já enviado à cozinha). Ele deixa de ser cobrado;
    * insumos já usados não voltam ao estoque (desperdício). Combo cancela inteiro.
    */
-  cancelItem(orderId: number, itemId: number, input: z.input<typeof cancelSchema>): Order {
+  cancelItem(orderId: number, itemId: number, input: z.input<typeof cancelSchema>, actorId: number | null = null): Order {
     const { reason } = cancelSchema.parse(input);
     return transaction(this.db, () => {
       this.assertActive(orderId);
@@ -665,6 +676,8 @@ export class OrdersService {
         )
         .run(reason, now, itemId, itemId);
       this.deps.loyalty.releaseByItem(itemId);
+      // O motivo fica no item (cancel_reason); a trilha guarda quem, quando e qual item.
+      this.deps.audit.record({ userId: actorId, action: "item.cancelar", entity: "pedido", entityId: orderId, details: { itemId, previousStatus: item.status } });
       this.recalcStatus(orderId);
       return this.get(orderId);
     });
@@ -678,6 +691,7 @@ export class OrdersService {
   close(
     orderId: number,
     input: z.input<typeof closeOrderSchema>,
+    actorId: number | null = null,
   ): { order: Order; receivables: Receivable[]; loyaltyReward: LoyaltyReward | null } {
     const d = closeOrderSchema.parse(input);
     return transaction(this.db, () => {
@@ -692,6 +706,7 @@ export class OrdersService {
       }
       if (d.discountCents !== undefined) {
         this.db.prepare("UPDATE orders SET discount_cents = ? WHERE id = ?").run(d.discountCents, orderId);
+        this.recordDiscount(orderId, o.totals.discountCents, d.discountCents, actorId);
         o = this.get(orderId);
       }
       if (o.totals.totalCents < 0) throw new AppError("Desconto maior que o valor do pedido");
@@ -754,10 +769,16 @@ export class OrdersService {
    * Cancela o pedido e todos os seus itens. Insumos já usados NÃO voltam ao
    * estoque. Na mesa, cancelar um pedido não libera a mesa.
    */
-  cancel(orderId: number, input: z.input<typeof cancelSchema>): Order {
+  cancel(
+    orderId: number,
+    input: z.input<typeof cancelSchema>,
+    actorId: number | null = null,
+    /** Pedido do QR recusado pelo garçom (vai no details da trilha). */
+    opts: { rejectedQr?: boolean } = {},
+  ): Order {
     const { reason } = cancelSchema.parse(input);
     return transaction(this.db, () => {
-      this.assertActive(orderId);
+      const before = this.assertActive(orderId);
       const now = nowIso();
       this.db
         .prepare(
@@ -769,6 +790,13 @@ export class OrdersService {
         .prepare("UPDATE orders SET status = 'cancelado', cancel_reason = ?, closed_at = ?, updated_at = ? WHERE id = ?")
         .run(reason, now, now, orderId);
       this.deps.loyalty.releaseByOrder(orderId);
+      this.deps.audit.record({
+        userId: actorId,
+        action: "pedido.cancelar",
+        entity: "pedido",
+        entityId: orderId,
+        details: { previousStatus: before.status, ...(opts.rejectedQr ? { rejectedQr: true } : {}) },
+      });
       return this.get(orderId);
     });
   }
@@ -838,14 +866,14 @@ export class OrdersService {
    * brincadeira, mesa errada...). Se foi o QR que abriu a conta e ela ficou vazia, a conta é
    * cancelada e a mesa volta a ficar livre.
    */
-  rejectCustomerOrder(orderId: number, input: z.input<typeof cancelSchema>): Order {
+  rejectCustomerOrder(orderId: number, input: z.input<typeof cancelSchema>, actorId: number | null = null): Order {
     return transaction(this.db, () => {
       const o = this.assertActive(orderId);
       if (o.source !== "cliente") throw new ConflictError("Só pedidos feitos pelo QR code podem ser recusados");
       if (o.items.some((i) => i.status !== "pendente" && i.status !== "cancelado")) {
         throw new ConflictError("Este pedido já foi enviado à cozinha; para cancelar, chame o gerente");
       }
-      const canceled = this.cancel(orderId, input);
+      const canceled = this.cancel(orderId, input, actorId, { rejectedQr: true });
       if (o.billId) this.cancelBillOpenedByQr(o.billId);
       return canceled;
     });

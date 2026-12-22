@@ -45,6 +45,13 @@ senha `massa123` — só para desenvolvimento).
 
 Outros comandos: `npm test` (testes), `npm run typecheck` (checagem de tipos).
 
+**Cookie da sessão (`COOKIE_SECURE`)**. As telas entram por um cookie `HttpOnly`
+(ver "Login e permissões"). Em produção, com https, rode a API com `COOKIE_SECURE=true`: o
+cookie ganha `Secure` e o navegador só o manda por https. Sem https (desenvolvimento, rede
+local), deixe sem a variável, senão o navegador não guarda o cookie e ninguém consegue entrar.
+Sempre que a API sobe sem `COOKIE_SECURE=true`, o console mostra um **aviso de segurança**
+(normal em desenvolvimento; em produção, ligue a variável) (o cookie iria também por http, sem criptografia); ela sobe assim mesmo.
+
 **IP do cliente e proxy (`TRUST_PROXY`)**. Os limites de login e das rotas públicas contam por
 IP. Quem fica na frente da API (o proxy `/api` do Vite, um nginx) repassa o IP real no header
 `X-Forwarded-For`, mas qualquer um pode mandar esse header inventado; por isso a API só
@@ -176,8 +183,9 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     líquido) e a lista por filtro — **Em aberto**, **Vencidas**, **Recebidas** e **Canceladas**
     (estas duas pelo mês de vencimento). Em cada conta pendente: **Caiu na conta** (repasse do
     cartão: baixa pelo líquido, sem passar pelo caixa), **Cliente pagou** (ex.: quitou o fiado;
-    escolhe a forma, mostra a taxa e entra no caixa aberto — com o caixa fechado a tela avisa) e
-    cancelar. **Nova conta a receber** para valores fora das vendas (ex.: encomenda paga
+    escolhe a forma, mostra a taxa e entra no caixa aberto — com o caixa fechado a tela avisa) e,
+    só para dono e gerente, **cancelar**, que pede o motivo (até 200 caracteres; as canceladas
+    mostram o motivo). **Nova conta a receber** para valores fora das vendas (ex.: encomenda paga
     depois); fiado exige o nome do cliente;
   - **A pagar** (dono e gerente): resumo (vencidas, vencem em até 7 dias, total em aberto e o
     pago no mês), filtros por situação, **categoria** e mês; em cada conta **Pagar**, editar e
@@ -214,11 +222,18 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     a tabela dia a dia com o saldo (só dias com movimento ou todos).
 - **Primeiro acesso** (`/primeiro-acesso`): com o banco sem nenhum usuário, o login manda
   para cá para criar a conta do **dono** (nome, usuário, senha e confirmação); depois entra
-  direto. Com o sistema já configurado, a tela só avisa e leva ao login.
-- **Login**: o token fica no navegador; se a sessão expirar (401), volta para o login. Se ao abrir
-  a tela a API não responder (sem rede, erro no servidor), o login salvo é mantido e a tela
-  oferece **Tentar de novo** ou **Sair**. Quem não
-  tem conta pede ao dono ou gerente (não existe auto-cadastro de funcionário).
+  direto, com a sessão que o próprio setup abriu (`GET /auth/session`, sem um segundo login). Com
+  o sistema já configurado, a tela só avisa e leva ao login.
+- **Login**: o login fica num cookie `HttpOnly` da API (`mdf_session`): a tela não guarda nem
+  lê o token, e a API nem o devolve no corpo para a tela (um script injetado na página não
+  consegue roubá-lo). Ao abrir, a tela pergunta `GET /auth/session` se ainda está logada (200 com
+  `{ user: null }` sem login: nada de 401 no console); o token antigo que ficava no `localStorage` (`mdf.token`)
+  é apagado na primeira carga. Toda chamada manda `X-Requested-With: massa-de-forno` (contra
+  CSRF). Se a sessão expirar (401), volta para o login. Se ao abrir a tela a API não responder
+  (sem rede, erro no servidor), a tela oferece **Tentar de novo** ou **Sair**. Continua no
+  `localStorage` só o `deviceToken` (aparelho conhecido), que sozinho não dá acesso. Quem não
+  tem conta pede ao dono ou gerente (não existe auto-cadastro de funcionário). Link
+  **Privacidade e seus dados** no rodapé.
 - **Pedidos / PDV** (`/pedidos`, salão, caixa e gestão — a cozinha não vê):
   - no topo, quando houver, **Pedidos dos clientes (QR code)**: mesa, nome, itens e total de
     cada pedido feito pelo QR que espera o garçom. **Enviar para a cozinha** (aí o estoque
@@ -265,11 +280,34 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     brinde de fidelidade, se o cliente ganhou.
 - **Usuários** (`/usuarios`, só dono e gerente): lista com busca, perfil, situação e último
   acesso; **Novo usuário** (nome, usuário, perfil e senha inicial) e editar (nome, perfil, nova
-  senha, ativar/desativar). As regras da API aparecem na tela: só o dono cria ou altera outro
-  dono, e ninguém muda o próprio perfil nem se desativa. Usuário desativado não entra.
+  senha, ativar/desativar). As regras da API aparecem na tela: só o dono cria ou altera contas
+  de **dono e de gerente** (para o gerente, esses perfis nem aparecem como opção, e os botões de
+  editar e desbloquear dessas contas ficam desativados com a dica "Só o dono altera contas de
+  dono e gerente"), e ninguém muda o próprio perfil nem se desativa. Usuário desativado não entra.
   Botão de cadeado **Desbloquear login** em cada usuário (limpa as tentativas erradas; conta
-  de dono só pelo dono). Abaixo, **Redes bloqueadas**: as redes com o login bloqueado por
+  de dono ou gerente só pelo dono). Abaixo, **Redes bloqueadas**: as redes com o login bloqueado por
   muitas tentativas (a do próprio aparelho aparece como "esta rede") e o botão **Liberar**.
+- **Privacidade** (`/privacidade-gestao`, só dono e gerente), em abas:
+  - **Aviso**: o contato (e-mail ou telefone/WhatsApp do restaurante, até 120 caracteres; a tela
+    confere o formato como a API) que aparece no aviso de privacidade, e o link **Ver o aviso**;
+  - **Clientes**: busca (anonimizados não aparecem); ao escolher, o cadastro, o resumo de
+    compras, os **consentimentos** (fidelidade e marketing, liga/desliga com a data), **Exportar
+    dados** (baixa um JSON com tudo o que o sistema tem do cliente), **Corrigir** (com a dica
+    "Não anote dados de saúde aqui; alergias vão na observação do pedido" nas observações) e
+    **Anonimizar** (só aparece para o **dono**; o gerente vê "Só o dono anonimiza um cliente"),
+    que pede o motivo (pedido do titular, retenção ou outro) e um complemento curto opcional sem
+    dado pessoal;
+  - **Retenção**: as regras de prazo e o botão **Rodar agora**, com o resultado; se a trava
+    segurar (relógio, salto, volume ou trilha), mostra o aviso; o botão **Rodar mesmo assim**
+    só aparece para o **dono** (o gerente vê "peça ao dono");
+  - **Auditoria**: a trilha (quando, o quê, sobre o quê e quem, com nome e usuário da época),
+    com filtros de data, ação e usuário e paginação.
+- **Aviso de privacidade** (`/privacidade`, público): que dados o restaurante trata (o
+  cliente do cardápio e do QR não precisa de cadastro), para quê, por quanto tempo (1 ano sem
+  compras = anonimização), o IP usado só para a segurança, em memória, e como pedir acesso,
+  correção ou exclusão (pelo contato configurado ou, sem ele, "fale com a gerência no
+  restaurante"). Link discreto **Privacidade e seus dados** no rodapé do cardápio, da página da
+  mesa (abre em outra aba, para não perder o pedido) e do login.
 - **Painel** (`/painel`, atualiza sozinho a cada 15 s):
   - indicadores: faturamento de hoje com a variação sobre ontem (só dono/gerente; para os
     outros, mesas ocupadas), pedidos em andamento (e quantos estão prontos) e aguardando
@@ -290,8 +328,9 @@ Comandos em `web/`: `npm run dev`, `npm run build` (gera `dist/`), `npm run prev
 
 ## Login e permissões
 
-Toda rota exige login, menos `GET /health`, `GET|POST /auth/setup`, `POST /auth/login` e as
-rotas dos clientes em `/public` (cardápio e pedido pelo QR code da mesa).
+Toda rota exige login, menos `GET /health`, `GET|POST /auth/setup`, `POST /auth/login`,
+`GET /auth/session` (diz quem está logado, ou `{ "user": null }`) e as rotas dos clientes em
+`/public` (cardápio e pedido pelo QR code da mesa).
 
 1. Entre com usuário e senha e receba um **token** (vale 12 horas, um turno):
 
@@ -301,7 +340,7 @@ rotas dos clientes em `/public` (cardápio e pedido pelo QR code da mesa).
    ```
 
 2. Envie o token em todas as chamadas, no header `Authorization: Bearer <token>`.
-   Nos exemplos abaixo, guarde-o numa variável:
+   (As telas usam o cookie `mdf_session`, ver abaixo.) Nos exemplos abaixo, guarde-o numa variável:
 
    ```bash
    TOKEN=cole_o_token_aqui
@@ -314,7 +353,7 @@ Em um banco vazio (sem seed), o primeiro usuário é criado com `POST /auth/setu
 
 | Perfil | O que pode fazer |
 |---|---|
-| `dono` / `gerente` | tudo: cadastros, usuários, descontos, cancelamentos, financeiro e relatórios (só o dono cria/altera outro dono) |
+| `dono` / `gerente` | tudo: cadastros, usuários, descontos, cancelamentos, financeiro, relatórios e privacidade (contas de **dono e de gerente** só o dono cria, edita, troca a senha, desativa ou desbloqueia; o gerente cuida de caixa, garçom e cozinha) |
 | `caixa` | o que o garçom faz + receber pagamentos (fechar pedidos e contas) e contas a receber |
 | `garcom` | abrir mesas, lançar e acompanhar pedidos, ver a conta da mesa |
 | `cozinha` | ver pedidos, avançar o preparo, registrar perdas/ajustes de estoque |
@@ -322,6 +361,24 @@ Em um banco vazio (sem seed), o primeiro usuário é criado com `POST /auth/setu
 Regras de segurança:
 - A senha é guardada com **scrypt** (hash + sal) e nunca volta na API. Do token também só
   guardamos o hash.
+- **Cookie da sessão (telas)**: `POST /auth/login` e `POST /auth/setup` (que já deixa o dono
+  logado) mandam o token também no cookie `mdf_session`: `HttpOnly` (o JavaScript da página não
+  o lê), `SameSite=Strict`, `Path=/`, `Max-Age` de 12 h e `Secure` com `COOKIE_SECURE=true`
+  (produção com https). Toda rota logada aceita o cookie **ou** `Authorization: Bearer` (se o
+  header vier, vale ele). `POST /auth/logout` apaga a sessão e o cookie (sem login válido,
+  responde 204 e só limpa o cookie). O token continua no corpo do login para clientes da API
+  (pedido **sem** `X-Requested-With`); com o cabeçalho (as telas), o corpo não traz o `token`.
+- **Sessão sem 401**: `GET /auth/session` (sem `requireAuth`) lê o cookie ou o Bearer e
+  responde sempre 200: `{ "user": {...} }` ou `{ "user": null }` (sem token, token inválido,
+  vencido ou usuário desativado).
+- **CSRF**: requisição autenticada pelo cookie com método que não seja GET/HEAD precisa do
+  cabeçalho `X-Requested-With: massa-de-forno`; sem ele, **403**. Outro site consegue fazer o
+  navegador mandar o cookie, mas não consegue pôr esse cabeçalho (a API não libera CORS). Com
+  `Authorization: Bearer` o cabeçalho não é exigido (o navegador não manda Bearer sozinho).
+  `POST /auth/login` e `POST /auth/setup` vindos de **navegador** (com `Origin` ou
+  `Sec-Fetch-Site`, que todo navegador atual manda) também exigem o cabeçalho (403 sem ele):
+  outro site não consegue logar a vítima numa conta dele nem criar o dono num sistema recém
+  instalado. Clientes da API (curl, scripts) não mandam esses cabeçalhos e seguem sem ele.
 - Usuário ou senha errados dão a mesma mensagem (não revela quais usuários existem), e o
   usuário que não existe também passa pelo scrypt (contra um hash fictício): a demora da
   resposta não entrega quem existe.
@@ -341,8 +398,11 @@ Regras de segurança:
     saem pelo desbloqueio do usuário; o de usuário + IP de uma conta de dono só sai se quem
     libera é dono, como no desbloqueio). Só dono e gerente; a tela pede confirmação para liberar
     uma rede que não é a do próprio aparelho. O IP aparece aqui só para segurança do login: fica
-    em memória, some quando o bloqueio vence (15 min) e não vai para log (entra no aviso de
-    privacidade da Etapa B). **Pendente (Etapa B)**: registrar quem liberou e quando.
+    em memória, some quando o bloqueio vence (15 min) e não vai para log (está no aviso de
+    privacidade). A liberação entra na **trilha de auditoria** (quem e quando) com o IP
+    **mascarado**: IPv4 sem o último número (`192.168.0.x`), IPv6 já agrupado na rede `/64`.
+    Decisão: basta para reconhecer "foi a rede do restaurante" sem guardar o endereço exato de
+    ninguém por um ano.
   - **Aparelho conhecido**: todo login certo devolve um `deviceToken` (aleatório; a API guarda
     só o hash, ligado ao usuário). A tela o grava no `localStorage` (`mdf.device.<usuário>`;
     sair não apaga, porque sozinho ele não entra em nada), troca pelo novo a cada login certo
@@ -364,8 +424,8 @@ Regras de segurança:
   - **Desbloquear**: `POST /users/:id/unlock` (dono/gerente; conta de dono só pelo dono), ou o
     botão de cadeado na tela de Usuários, limpa os bloqueios por usuário, usuário + IP e
     usuário + aparelho. O bloqueio de um IP inteiro não é do usuário e fica (aparelho conhecido
-    já passa por cima dele; a gestão libera a rede em "Redes bloqueadas"). **Pendente (Etapa B)**: registrar quem desbloqueou e quando, na
-    trilha de auditoria.
+    já passa por cima dele; a gestão libera a rede em "Redes bloqueadas"). Entra na trilha de
+    auditoria (quem desbloqueou e quando).
   - **Em memória** (escolha pela simplicidade, sem mudar o banco): contadores e aparelhos
     conhecidos zeram quando a API reinicia (todo mundo volta a ser "aparelho novo" até o
     próximo login certo). Cada mapa guarda no máximo 10.000 chaves. Chave nova com o mapa
@@ -379,7 +439,7 @@ Regras de segurança:
     no máximo uma vez por minuto. Um servidor só; com vários processos, cada um teria os seus
     contadores.
   - Usuário com mais de 40 caracteres ou senha com mais de 200 é recusado na validação (400).
-- Desativar um usuário ou um gerente trocar a senha dele derruba todos os logins abertos dele
+- Desativar um usuário ou a gestão trocar a senha dele derruba todos os logins abertos dele
   e esquece os aparelhos conhecidos dele. Trocar a **própria** senha (`POST /auth/me/password`,
   `{ currentPassword, newPassword, deviceToken? }`) derruba os outros logins e mantém o login
   e o aparelho conhecido em que a troca foi feita.
@@ -567,7 +627,18 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 
 ### Clientes
 - Cadastro com nome, telefone (guardado só com dígitos e único), e-mail, endereço de entrega,
-  complemento, aniversário e observações (ex.: alergias).
+  complemento, aniversário e observações. As **observações** são internas da gestão (garçom e
+  caixa não as recebem) e **não devem ter dado de saúde** (dado sensível na LGPD): alergia vai
+  na observação do pedido. A tela mostra a dica "Não anote dados de saúde aqui; alergias vão na
+  observação do pedido" (`CUSTOMER_NOTES_HINT`).
+- **Consentimentos** (`loyaltyConsentAt`, `marketingConsentAt`; null = sem consentimento):
+  `POST /customers` aceita `loyaltyConsent` e `marketingConsent` (`true` grava a data de agora;
+  sem eles, nada é marcado). Depois, `PUT /customers/:id/consents` `{ "loyalty": bool,
+  "marketing": bool }` (dono/gerente) liga (mantém a data original se já estava ligado) ou
+  desliga (apaga a data). Toda mudança entra na trilha de auditoria. Marketing só é registrado
+  (o sistema não envia nada). Desligar a **fidelidade** apaga na hora os carimbos pendentes e os
+  prêmios **não resgatados** (com os carimbos que os formaram); os prêmios já resgatados ficam
+  (são parte de uma venda). A trilha guarda quantos saíram e quantos ficaram.
 - Busca por nome ou telefone: `GET /customers?q=ana` ou `?q=11999990000`. O telefone só entra
   na busca com **8 dígitos ou mais** (pedaço curto de número casaria com muita gente); `%` e
   `_` digitados são texto, não curinga.
@@ -591,9 +662,41 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
     `/rewards`). O cartão fidelidade (carimbos e prêmios) continua em
     `GET /loyalty/customers/:id`, para o resgate; a tela ainda não o mostra.
   - **Dono e gerente**: o cadastro inteiro, inclusive inativos, e o **histórico** em
-    `GET /customers/:id`: compras, total gasto, ticket médio, última compra e fiado em aberto.
+    `GET /customers/:id`: compras, total gasto, ticket médio, última compra e o que está em
+    aberto em formas que exigem cliente (`requires_customer`, ex.: fiado). Conta de mesa paga
+    conta como compra se é dele **ou** se tem pedido dele (`orders.customer_id`).
 - Tamanhos máximos: nome 80, telefone 20, e-mail 120, endereço 200, complemento 100,
   observações 300.
+- **Direitos do titular (LGPD art. 18)**, tudo na trilha de auditoria:
+  - **Acesso** (dono/gerente): `GET /customers/:id/export` devolve um JSON
+    (`Content-Disposition: attachment`) com o cadastro, os consentimentos, carimbos e prêmios da
+    fidelidade, o resumo, os pedidos (com itens e o que foi pago), as contas de mesa, as
+    **comandas** ligadas a ele (com o valor pago em cada uma) e os pagamentos ligados ao cliente.
+  - **Correção** (dono/gerente): `PATCH /customers/:id` (já existia).
+  - **Eliminação** (**só o dono**): `POST /customers/:id/anonymize` com
+    `{ "reason": "pedido_do_titular" | "retencao" | "outro", "note"?: "..." }` (motivo
+    obrigatório; `note` até 100 caracteres e sem dado pessoal: e-mail ou número com 8+ dígitos
+    dão 400). Numa transação: nome vira "Cliente anonimizado #id"; telefone, e-mail, endereço,
+    complemento, aniversário, observações e consentimentos são apagados; `active = 0` e
+    `anonymizedAt`; na fidelidade saem os carimbos pendentes e os prêmios não resgatados (os
+    **resgatados ficam**, ligados ao item do pedido, sem dado pessoal); nos pedidos, contas de
+    mesa, comandas e contas a receber ligados a ele, as cópias de contato viram "Cliente
+    anonimizado" (nome) e vazio (telefone e endereço de entrega), e os textos digitados —
+    observação e motivo de cancelamento do pedido e dos itens, observação da conta de mesa,
+    observação e motivo de cancelamento da conta a receber — viram `[anonimizado]` (vazio
+    continua vazio). Vendas, valores e recebíveis continuam (relatórios e histórico não mudam).
+    A trilha guarda o motivo, o complemento, os carimbos e prêmios removidos e os prêmios
+    mantidos. O gerente exporta e corrige, mas não anonimiza (403).
+  - O banco roda com `PRAGMA secure_delete = ON`: o que é apagado ou sobrescrito é zerado no
+    arquivo. **Backups feitos antes da anonimização ainda contêm os dados** do cliente até serem
+    descartados (ao restaurar um backup antigo, anonimize de novo quem já tinha pedido).
+  - **Recusa com 409**: cliente com conta pendente em forma que **exige cliente identificado**
+    (`requires_customer`, ex.: fiado; "receba ou cancele antes de anonimizar": a dívida precisa
+    de alguém identificado para ser cobrada) ou com pedido/conta de mesa em andamento (o
+    delivery ainda precisa do endereço). Já anonimizado: 409.
+  - Cliente anonimizado **não aparece em busca** nenhuma (nem com `includeInactive`) e não pode
+    ser alterado nem reativado (`PATCH` e consentimentos dão 409): se voltar, é um cadastro
+    novo (o telefone fica livre).
 - Pedido com `customerId`: nome, telefone e (no delivery) endereço vêm do cadastro quando não
   são informados. Garçom e caixa só ligam o pedido (`POST /orders`, `PATCH /orders/:id`) a
   cliente **ativo**: inativo dá 404, como nas rotas de cliente.
@@ -763,10 +866,18 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
     caixa aberto como recebimento, e a forma/taxa passam a ser as do pagamento real.
 - Também podem ser lançadas manualmente (ex.: encomenda para festa). Com forma que exige
   cliente (fiado), o nome do cliente é obrigatório.
+- **Cancelar** (`POST /receivables/:id/cancel` `{ "reason": "..." }`): só **dono e gerente**
+  (caixa: 403), só conta pendente, com motivo obrigatório (até 200 caracteres). Guarda
+  `canceledBy`, `canceledAt` e `cancelReason` e entra na trilha (`recebivel.cancelar`) com o
+  valor e a forma de pagamento (sem o nome do cliente nem o motivo digitado).
 
 ### Contas a pagar
 - Categorias: fornecedor, aluguel, energia, água, gás, salário, imposto, manutenção, outros.
 - "Vencida" é calculado: pendente com vencimento antes de hoje (`?status=vencida`).
+- **Cancelar** (`POST /payables/:id/cancel` `{ "reason": "..." }`): só dono/gerente (checado
+  no serviço), só pendente, motivo obrigatório (até 200 caracteres). Guarda `canceledBy`,
+  `canceledAt` e `cancelReason` e entra na trilha (`pagavel.cancelar`) com o valor, a categoria
+  e o id do fornecedor (sem o nome dele nem o motivo digitado). A tela pede o motivo.
 
 ### Contas recorrentes
 - Modelos de contas fixas (aluguel, energia, folha...) com valor, **dia do vencimento** e
@@ -783,8 +894,19 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - Protótipo no formato "a cada N compras, ganhe um prêmio". Configuração em
   `PUT /loyalty/settings`: ativo, carimbos para completar (`stampsRequired`), valor mínimo da
   compra (`minPurchaseCents`), produto-prêmio (`rewardProductId`, produto simples) e validade
-  do prêmio em dias (`rewardValidDays`, opcional).
-- **Carimbo**: cada venda paga de um **cliente cadastrado** com valor ≥ mínimo ganha um carimbo:
+  do prêmio em dias (`rewardValidDays`, opcional). Cada mudança entra na trilha
+  (`fidelidade.config`, com o antes e o depois dos campos alterados).
+- **Só com consentimento** (`loyaltyConsentAt`, ver "Clientes"): sem ele a venda não dá
+  carimbo e o resgate é recusado (409 "O cliente não aceitou participar da fidelidade"). Revogar
+  para de dar carimbos e apaga na hora os carimbos pendentes e os prêmios não resgatados (os
+  resgatados ficam). Enquanto houver prêmio do cliente num pedido em andamento, revogar é
+  recusado (409: feche, cancele o pedido ou tire o item antes). Se um prêmio resgatado voltar
+  (item removido/cancelado, pedido cancelado) e o cliente estiver sem consentimento, o prêmio é
+  apagado com os carimbos que o formaram em vez de voltar a `disponivel`.
+  `GET /loyalty/customers/:id` mostra `consent` e `revokeWouldRemove` `{ stamps, rewards }`
+  (o que revogar apagaria agora); a tela de Privacidade mostra esses números num aviso de
+  confirmação antes de desligar a fidelidade.
+- **Carimbo**: cada venda paga de um **cliente cadastrado** (com consentimento) com valor ≥ mínimo ganha um carimbo:
   pedido de balcão/delivery com `customerId`, ou conta de mesa com `customerId` (uma conta =
   um carimbo). Ao completar o cartão, o prêmio é liberado (vem em `loyaltyReward` na resposta
   do pagamento) e começa um cartão novo.
@@ -794,6 +916,73 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   prêmio volta a ficar disponível. Prêmio vencido não é aceito. Um pedido de balcão/delivery
   só com o prêmio (total zero) fecha sem pagamentos: `POST /orders/:id/close {}`.
 - `GET /loyalty/customers/:id` mostra o cartão: carimbos, quantos faltam e prêmios disponíveis.
+
+### Privacidade (LGPD) e trilha de auditoria
+- **Quem é titular**: clientes cadastrados (delivery, fidelidade) e a própria equipe. O cliente
+  do cardápio e do QR da mesa **não** tem cadastro: no máximo o nome que ele digita no pedido.
+- **Base legal** de cada dado (**a confirmar com assessoria jurídica**): delivery = execução do
+  pedido; vendas, pagamentos e caixa = obrigação legal (fiscal/contábil; prazo de guarda a
+  confirmar com o contador); fidelidade e marketing = consentimento, separado e revogável; IP
+  nos limites de login e das rotas públicas = legítimo interesse (segurança), só em memória.
+- **Aviso de privacidade**: página pública `/privacidade`. `GET /public/privacy` (sem login)
+  devolve `{ contact, customerRetentionDays }`; o contato é um **e-mail** ou um
+  **telefone/WhatsApp** com DDD (10 a 13 dígitos; aceita espaço, `+`, `()`, `.` e `-`), até 120
+  caracteres; outro texto dá 400 com a mensagem do formato esperado. Guardado em
+  `app_settings.privacy_contact` e trocado por `PUT /settings/privacy-contact`
+  `{ "contact": "..." | null }` (dono/gerente; vazio = sem contato). Por ser contato
+  institucional, a trilha guarda o valor anterior e o novo. O seed deixa vazio (nada de contato
+  real no repositório).
+- **Trilha de auditoria** (`audit_log`: `at`, `user_id`, `user_username` e `user_name` — a
+  "foto" de quem fez, gravada no registro, não muda se a conta for renomeada —, `action`,
+  `entity`, `entity_id`, `details` em JSON curto, até 500 caracteres). Gravada pelo
+  `AuditService.record` dentro da mesma transação da ação. Registra: usuários (criar, editar
+  nome, perfil, desativar/ativar, redefinir senha, desbloquear, liberar rede), cancelamento de
+  pedido (inclusive o pedido do QR recusado) e de item, desconto (pedido e conta, de quanto para
+  quanto), abertura e fechamento de caixa (esperado, contado, diferença), cancelamento de conta
+  a receber (valor e forma), **preço** de produto (`PATCH /products/:id`, antes e depois),
+  **ficha técnica** (`PUT /products/:id/recipe`, custo estimado antes e depois), **custo de
+  insumo** digitado (`PATCH /ingredients/:id`, antes e depois), **taxa e prazo** de forma de
+  pagamento (antes e depois), configuração da **fidelidade**, **QR da mesa** trocado (sem o
+  código), LGPD (exportar, anonimizar com motivo, consentimentos, retenção e trava da retenção)
+  e mudança do contato de privacidade (anterior e novo). **Sem dado pessoal de cliente** em
+  `details`: só ids, valores, perfis e categorias (nada de nome, telefone, endereço, motivo
+  digitado nem IP de cliente; o IP de rede liberada vai mascarado). `user_id` null = o próprio
+  sistema (retenção automática).
+- `GET /audit?from=&to=&action=&userId=&page=&pageSize=` (dono/gerente): mais recentes
+  primeiro, com `username` e `userName` de quem fez (do próprio registro); datas no fuso do
+  restaurante; `pageSize` até 200 (padrão 50). Devolve `{ items, total, page, pageSize }`.
+- **Retenção** (`PrivacyService.runRetention`):
+  - clientes cuja última venda paga ligada a eles (pedido de balcão/delivery fechado, conta de
+    mesa paga dele ou com pedido dele, ou pagamento ligado a ele) — ou, se nunca compraram, o
+    cadastro — tem mais de **365 dias** (`CUSTOMER_RETENTION_DAYS`) são anonimizados com a mesma
+    função do pedido do titular (motivo `retencao`); quem tem conta pendente em forma que exige
+    cliente (fiado) ou pedido em andamento é pulado; erro num cliente conta em `failed` e a
+    rodada segue com os outros;
+  - a trilha de auditoria guarda **5 anos** (`AUDIT_RETENTION_DAYS` = 1825 dias; prazo a
+    **confirmar com o contador**); o que passa disso sai;
+  - sessões de login vencidas também saem;
+  - **trava** (a referência são as rodadas registradas desde a última **forçada**, que reinicia
+    a referência; assim um relógio adiantado uma vez não trava para sempre):
+    - `relogio`: há rodada registrada com hora **depois de agora** (o relógio voltou);
+    - `salto`: agora está mais de **30 dias** (`RETENTION_MAX_GAP_DAYS`) depois da última rodada
+      não futura (`at <= agora`): relógio adiantado?;
+    - `volume`: os candidatos que **seriam de fato anonimizados** (sem fiado em aberto nem
+      pedido em andamento) passam de **5** (`RETENTION_GUARD_MIN`, para a base pequena do
+      começo não travar sempre) **e de 20%** (`RETENTION_MAX_SHARE`) dos clientes não
+      anonimizados (ativos ou não);
+    - `trilha`: a faxina apagaria mais de 5 registros **e** mais de 20% da trilha;
+    travada, a rodada não faz nada (nem a faxina): volta com `blocked` `{ reason, message,
+    candidates, activeCustomers }`, entra na trilha (`retencao.travada`) e a rodada automática
+    só escreve um aviso no log. A execução manual mostra o aviso e só roda com
+    `{ "force": true }`, que **só o dono** pode mandar (gerente: 403; a trilha marca `forced`);
+  - roda ao subir a API e a cada 24 h (`setInterval` com `unref` em `server.ts`; o log mostra
+    só números) e por `POST /privacy/retention/run` `{ "force"?: true }` (dono/gerente; `force`, só o dono), que
+    devolve `{ anonymized, skipped, failed, auditPurged, sessionsPurged, cutoff, ranAt, blocked }`.
+- **Funcionários desligados**: a conta só é desativada (a trilha e os pedidos apontam para
+  ela). Prazo de retenção dos dados de funcionários: **decisão pendente** (a confirmar com
+  contador/advogado, por causa das obrigações trabalhistas).
+- **Incidente** (vazamento, acesso indevido): ainda não há registro no sistema; o plano de
+  comunicação à ANPD e aos titulares fica a definir com a assessoria jurídica.
 
 ### Relatórios
 - Todos usam o **fuso do restaurante** (`APP_TIMEZONE`, padrão `America/Sao_Paulo`): uma venda
@@ -830,10 +1019,12 @@ Simplificações a saber:
 | GET | `/public/tables/:código` | mesa do QR code: `{number}` (público) |
 | POST | `/public/tables/:código/orders` | cliente faz o pedido pelo QR (público; espera o garçom) |
 | GET | `/public/tables/:código/orders?ids=` | cliente acompanha os pedidos que fez (público) |
+| GET | `/public/privacy` | aviso de privacidade: `{contact, customerRetentionDays}` (público) |
 | GET | `/auth/setup` | `{available}`: se o primeiro acesso ainda está liberado (público) |
 | POST | `/auth/setup` | primeiro acesso: cria o dono (público, só com banco vazio) |
-| POST | `/auth/login` | entrar: `{ username, password, deviceToken? }` -> token + `deviceToken` (público) |
-| POST | `/auth/logout` | sair (invalida o token) |
+| POST | `/auth/login` | entrar: `{ username, password, deviceToken? }` -> token (sem `X-Requested-With`) + `deviceToken` e cookie `mdf_session` (público; navegador precisa do `X-Requested-With`) |
+| GET | `/auth/session` | quem está logado: `{ user }` ou `{ user: null }`, sempre 200 (público) |
+| POST | `/auth/logout` | sair (invalida o token e apaga o cookie) |
 | GET | `/auth/me` · POST `/auth/me/password` | meu usuário / trocar minha senha |
 | GET/POST | `/users` | listar / criar usuário (dono e gerente) |
 | GET/PATCH | `/users/:id` | ver / editar (nome, perfil, ativo, senha) |
@@ -882,6 +1073,12 @@ Simplificações a saber:
 | POST | `/bills/:id/move-orders` | mover pedidos para outra mesa (dividir) |
 | GET/POST | `/customers` | buscar (`?q=`) / cadastrar cliente |
 | GET/PATCH | `/customers/:id` | ver (gestão: cadastro + histórico; garçom/caixa: só contato) / editar |
+| GET | `/customers/:id/export` | exportar tudo do cliente em JSON (LGPD; dono/gerente) |
+| POST | `/customers/:id/anonymize` | anonimizar o cliente com `{ reason, note? }`, mantendo as vendas (LGPD; só o dono) |
+| PUT | `/customers/:id/consents` | ligar/desligar consentimento de fidelidade e marketing (dono/gerente) |
+| GET | `/audit` | trilha de auditoria (`?from=&to=&action=&userId=&page=&pageSize=`; dono/gerente) |
+| POST | `/privacy/retention/run` | rodar a retenção agora (dono/gerente); `{ force: true }` passa pela trava (só o dono) |
+| PUT | `/settings/privacy-contact` | contato do aviso de privacidade (dono/gerente) |
 | GET/POST | `/orders` | listar (`?status=ativos&type=delivery&date=2026-12-21`; fora da gestão, só ativos ou de hoje) / abrir pedido |
 | GET/PATCH | `/orders/:id` | ver (fora da gestão, só ativo, de hoje ou de conta de mesa do dia) / editar dados (cliente; desconto e taxa só em balcão/delivery) |
 | POST | `/orders/:id/items` | adicionar item (combo: com `choices`) |
@@ -898,9 +1095,9 @@ Simplificações a saber:
 | POST | `/orders/:id/cancel` | cancelar com motivo |
 | GET/POST | `/payables` | listar (`?status=vencida&category=...&from=&to=`) / criar |
 | GET/PATCH | `/payables/:id` | ver / editar (só pendentes) |
-| POST | `/payables/:id/pay` · `/cancel` | pagar / cancelar |
+| POST | `/payables/:id/pay` · `/cancel` | pagar / cancelar (`{ reason }` obrigatório) |
 | GET/POST | `/receivables` | listar / lançar manualmente |
-| POST | `/receivables/:id/receive` · `/cancel` | dar baixa (`paymentMethod` = pago no caixa) / cancelar |
+| POST | `/receivables/:id/receive` · `/cancel` | dar baixa (`paymentMethod` = pago no caixa) / cancelar com `{ reason }` (cancelar: dono/gerente) |
 | GET/POST | `/recurring-payables` | listar / criar conta recorrente |
 | GET/PATCH | `/recurring-payables/:id` | ver / editar (reajuste, desativar) |
 | POST | `/recurring-payables/generate` | gerar as contas a pagar do(s) mês(es) |
@@ -920,7 +1117,8 @@ Simplificações a saber:
 | POST | `/orders/:id/redeem` | resgatar prêmio no pedido (preço zero) |
 
 Erros voltam como `{ "error": "mensagem" }` com status 400 (dados inválidos, com `issues`),
-401 (sem login ou token inválido/expirado), 403 (perfil sem permissão), 404 (não encontrado),
+401 (sem login ou token inválido/expirado), 403 (perfil sem permissão, ou cookie sem o
+cabeçalho anti-CSRF), 404 (não encontrado),
 409 (conflito de estado, ex.: pagar conta já paga) ou 500.
 
 Nos exemplos abaixo, `$TOKEN` é o token de um usuário com permissão (ex.: `dono`).

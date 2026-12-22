@@ -11,11 +11,14 @@ import { RESTAURANT_TZ } from "./reports/period";
 
 const ROLES: { value: Role; hint: string }[] = [
   { value: "dono", hint: "tudo, inclusive cadastrar outros donos" },
-  { value: "gerente", hint: "tudo: cadastros, equipe, financeiro e relatórios" },
+  { value: "gerente", hint: "tudo: cadastros, caixa/garçom/cozinha, financeiro e relatórios" },
   { value: "caixa", hint: "pedidos, mesas e receber pagamentos" },
   { value: "garcom", hint: "abrir mesas e lançar pedidos" },
   { value: "cozinha", hint: "fila da cozinha e estoque" },
 ];
+
+/** Contas que só o dono cria/altera (mesma lista da API). */
+const OWNER_MANAGED: Role[] = ["dono", "gerente"];
 
 type Editing = { mode: "new" } | { mode: "edit"; user: StaffUser };
 
@@ -62,11 +65,12 @@ export function UsersPage() {
       : all;
   }, [users, q]);
 
-  // Só o dono mexe em contas de dono (regra da API).
-  const canEdit = (u: StaffUser) => me!.role === "dono" || u.role !== "dono";
+  // Só o dono mexe em contas de dono e de gerente (regra da API, OWNER_MANAGED_ROLES).
+  const canEdit = (u: StaffUser) => me!.role === "dono" || !OWNER_MANAGED.includes(u.role);
+  const lockedHint = "Só o dono altera contas de dono e gerente";
 
   // Limpa os bloqueios de login (muitas senhas erradas). Mesma regra da API: dono/gerente,
-  // e conta de dono só pelo dono.
+  // e conta de dono ou gerente só pelo dono.
   async function unlock(u: StaffUser) {
     try {
       await api(`/users/${u.id}/unlock`, { method: "POST" });
@@ -96,7 +100,7 @@ export function UsersPage() {
       await api("/users/blocked-networks/unblock", { method: "POST", body: { ip: n.ip } });
       setError(null);
       setNotice(
-        `Rede ${n.ip} liberada. Quem ainda tiver bloqueio próprio precisa do botão Desbloquear no usuário (conta de dono, só pelo dono).`,
+        `Rede ${n.ip} liberada. Quem ainda tiver bloqueio próprio precisa do botão Desbloquear no usuário (conta de dono ou gerente, só pelo dono).`,
       );
       setTimeout(() => setNotice(null), 6000);
     } catch (e) {
@@ -205,7 +209,7 @@ export function UsersPage() {
                     onClick={() => setEditing({ mode: "edit", user: u })}
                     disabled={!canEdit(u)}
                     aria-label={`Editar ${u.name}`}
-                    title={canEdit(u) ? "Editar" : "Só o dono altera outro dono"}
+                    title={canEdit(u) ? "Editar" : lockedHint}
                   >
                     <Pencil size={16} />
                   </button>
@@ -214,7 +218,7 @@ export function UsersPage() {
                     onClick={() => unlock(u)}
                     disabled={!canEdit(u)}
                     aria-label={`Desbloquear login de ${u.name}`}
-                    title={canEdit(u) ? "Desbloquear login" : "Só o dono altera outro dono"}
+                    title={canEdit(u) ? "Desbloquear login" : lockedHint}
                   >
                     <LockOpen size={16} />
                   </button>
@@ -302,7 +306,8 @@ function UserForm(props: {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
-  const roles = ROLES.filter((r) => props.meIsOwner || r.value !== "dono");
+  // Perfis dono e gerente só aparecem como opção para o dono.
+  const roles = ROLES.filter((r) => props.meIsOwner || !OWNER_MANAGED.includes(r.value));
   const errors = {
     name: name.trim() ? null : "Informe o nome",
     username: existing ? null : usernameError(username),

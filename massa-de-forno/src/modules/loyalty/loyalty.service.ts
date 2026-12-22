@@ -6,6 +6,7 @@ import { cents } from "../../shared/validation.js";
 import type { ProductsService } from "../products/products.service.js";
 import type { CustomersService } from "../customers/customers.service.js";
 import type { AuthUser } from "../../shared/auth.js";
+import { AuditService } from "../audit/audit.service.js";
 
 export const loyaltySettingsSchema = z.object({
   active: z.boolean().optional(),
@@ -47,6 +48,8 @@ export interface LoyaltyCard {
   customerId: number;
   customerName: string;
   programActive: boolean;
+  /** O cliente aceitou participar (sem isso não ganha carimbo nem resgata). */
+  consent: boolean;
   /** Carimbos do cartão atual (ainda não viraram prêmio). */
   stamps: number;
   stampsRequired: number;
@@ -55,6 +58,8 @@ export interface LoyaltyCard {
   availableRewards: LoyaltyReward[];
   totalStamps: number;
   redeemedRewards: number;
+  /** O que revogar o consentimento apagaria agora (carimbos e prêmios não resgatados). */
+  revokeWouldRemove: { stamps: number; rewards: number };
 }
 
 type Row = Record<string, any>;
@@ -65,10 +70,14 @@ type Row = Record<string, any>;
  * carimbos, o cliente ganha o produto-prêmio, resgatado num pedido a preço zero.
  */
 export class LoyaltyService {
+  private readonly audit: AuditService;
+
   constructor(
     private readonly db: Database,
-    private readonly deps: { products: ProductsService; customers: CustomersService },
-  ) {}
+    private readonly deps: { products: ProductsService; customers: CustomersService; audit?: AuditService },
+  ) {
+    this.audit = deps.audit ?? new AuditService(db);
+  }
 
   settings(): LoyaltySettings {
     const r = this.db
@@ -88,8 +97,11 @@ export class LoyaltyService {
     };
   }
 
-  /** Mudanças valem para os próximos carimbos; prêmios já liberados não mudam. */
-  updateSettings(input: z.input<typeof loyaltySettingsSchema>): LoyaltySettings {
+  /**
+   * Mudanças valem para os próximos carimbos; prêmios já liberados não mudam. Entra na trilha
+   * com os campos que mudaram (antes e depois).
+   */
+  updateSettings(input: z.input<typeof loyaltySettingsSchema>, actor?: AuthUser): LoyaltySettings {
     const d = loyaltySettingsSchema.parse(input);
     const c = this.settings();
     const productId = d.rewardProductId === undefined ? c.rewardProductId : d.rewardProductId;
@@ -99,21 +111,31 @@ export class LoyaltyService {
       if (product.kind !== "simples") throw new AppError("O prêmio precisa ser um produto simples (não combo)");
     }
     if (active && productId === null) throw new AppError("Escolha o produto-prêmio antes de ativar a fidelidade");
-    this.db
-      .prepare(
-        `UPDATE loyalty_settings SET active = ?, stamps_required = ?, min_purchase_cents = ?, reward_product_id = ?,
-           reward_valid_days = ?, updated_at = ?
-         WHERE id = 1`,
-      )
-      .run(
-        active ? 1 : 0,
-        d.stampsRequired ?? c.stampsRequired,
-        d.minPurchaseCents ?? c.minPurchaseCents,
-        productId,
-        d.rewardValidDays === undefined ? c.rewardValidDays : d.rewardValidDays,
-        nowIso(),
-      );
-    return this.settings();
+    return transaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE loyalty_settings SET active = ?, stamps_required = ?, min_purchase_cents = ?, reward_product_id = ?,
+             reward_valid_days = ?, updated_at = ?
+           WHERE id = 1`,
+        )
+        .run(
+          active ? 1 : 0,
+          d.stampsRequired ?? c.stampsRequired,
+          d.minPurchaseCents ?? c.minPurchaseCents,
+          productId,
+          d.rewardValidDays === undefined ? c.rewardValidDays : d.rewardValidDays,
+          nowIso(),
+        );
+      const after = this.settings();
+      const changes: Record<string, unknown> = {};
+      for (const k of ["active", "stampsRequired", "minPurchaseCents", "rewardProductId", "rewardValidDays"] as const) {
+        if (after[k] !== c[k]) changes[k] = { from: c[k], to: after[k] };
+      }
+      if (Object.keys(changes).length) {
+        this.audit.record({ userId: actor?.id, action: "fidelidade.config", entity: "fidelidade", details: changes });
+      }
+      return after;
+    });
   }
 
   /** `viewer` garçom/caixa: cliente inativo dá 404 (mesma regra de GET /customers/:id). */
@@ -123,16 +145,19 @@ export class LoyaltyService {
     const stamps = this.pendingStamps(customerId);
     const total = this.db.prepare("SELECT COUNT(*) AS n FROM loyalty_stamps WHERE customer_id = ?").get(customerId) as Row;
     const rewards = this.rewards(customerId);
+    const preview = this.deps.customers.loyaltyCleanupPreview(customerId);
     return {
       customerId,
       customerName: customer.name,
       programActive: s.active,
+      consent: this.deps.customers.hasLoyaltyConsent(customerId),
       stamps,
       stampsRequired: s.stampsRequired,
       stampsToNextReward: Math.max(0, s.stampsRequired - stamps),
       availableRewards: rewards.filter((r) => r.status === "disponivel" && !r.expired),
       totalStamps: total.n,
       redeemedRewards: rewards.filter((r) => r.status === "resgatado").length,
+      revokeWouldRemove: { stamps: preview.stampsRemoved, rewards: preview.rewardsRemoved },
     };
   }
 
@@ -161,11 +186,13 @@ export class LoyaltyService {
   /**
    * Chamado quando uma venda é paga (pedido de balcão/delivery ou conta de mesa).
    * Dá o carimbo e, se o cartão completar, libera o prêmio. Devolve o prêmio
-   * liberado agora, se houver.
+   * liberado agora, se houver. Só para cliente que deu **consentimento** para a fidelidade
+   * (LGPD: finalidade separada do pedido); sem ele, a venda não gera carimbo.
    */
   registerSale(sale: { customerId: number | null; orderId?: number; billId?: number; totalCents: number }): LoyaltyReward | null {
     const s = this.settings();
     if (!s.active || !sale.customerId || sale.totalCents < s.minPurchaseCents || s.rewardProductId === null) return null;
+    if (!this.deps.customers.hasLoyaltyConsent(sale.customerId)) return null;
     return transaction(this.db, () => {
       const now = nowIso();
       this.db
@@ -196,6 +223,9 @@ export class LoyaltyService {
   assertRedeemable(rewardId: number, customerId: number): LoyaltyReward {
     const r = this.getReward(rewardId);
     if (r.customerId !== customerId) throw new AppError("Este prêmio é de outro cliente");
+    if (!this.deps.customers.hasLoyaltyConsent(customerId)) {
+      throw new ConflictError("O cliente não aceitou participar da fidelidade (ou revogou): registre o consentimento antes do resgate");
+    }
     if (r.status !== "disponivel") throw new ConflictError(`Prêmio ${rewardId} já foi resgatado`);
     if (r.expired) throw new ConflictError(`Prêmio ${rewardId} venceu em ${r.expiresAt}`);
     return r;
@@ -210,24 +240,32 @@ export class LoyaltyService {
       .run(orderId, orderItemId, nowIso(), rewardId);
   }
 
-  /** Uso interno (pedidos): item do prêmio removido ou cancelado -> o prêmio volta a ficar disponível. */
+  /**
+   * Uso interno (pedidos): item do prêmio removido ou cancelado -> o prêmio volta a ficar
+   * disponível. Se o cliente não tem (mais) consentimento, o prêmio é apagado com os carimbos
+   * que o formaram, em vez de voltar (LGPD: sem consentimento, a fidelidade não guarda nada novo).
+   */
   releaseByItem(orderItemId: number): void {
-    this.db
-      .prepare(
-        `UPDATE loyalty_rewards SET status = 'disponivel', order_id = NULL, order_item_id = NULL, redeemed_at = NULL
-         WHERE order_item_id = ?`,
-      )
-      .run(orderItemId);
+    this.release("order_item_id = ?", orderItemId);
   }
 
-  /** Uso interno (pedidos): pedido cancelado -> prêmios resgatados nele voltam. */
+  /** Uso interno (pedidos): pedido cancelado -> prêmios resgatados nele voltam (ou somem, sem consentimento). */
   releaseByOrder(orderId: number): void {
-    this.db
-      .prepare(
-        `UPDATE loyalty_rewards SET status = 'disponivel', order_id = NULL, order_item_id = NULL, redeemed_at = NULL
-         WHERE order_id = ?`,
-      )
-      .run(orderId);
+    this.release("order_id = ?", orderId);
+  }
+
+  private release(where: string, id: number): void {
+    const rows = this.db.prepare(`SELECT id, customer_id FROM loyalty_rewards WHERE ${where}`).all(id) as Row[];
+    for (const r of rows) {
+      if (this.deps.customers.hasLoyaltyConsent(r.customer_id)) {
+        this.db
+          .prepare("UPDATE loyalty_rewards SET status = 'disponivel', order_id = NULL, order_item_id = NULL, redeemed_at = NULL WHERE id = ?")
+          .run(r.id);
+      } else {
+        this.db.prepare("DELETE FROM loyalty_stamps WHERE reward_id = ?").run(r.id);
+        this.db.prepare("DELETE FROM loyalty_rewards WHERE id = ?").run(r.id);
+      }
+    }
   }
 
   private pendingStamps(customerId: number): number {

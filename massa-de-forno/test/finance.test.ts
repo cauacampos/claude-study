@@ -36,7 +36,8 @@ test("contas a receber manuais e recebimento", () => {
   });
   assert.equal(r.status, "pendente");
   assert.equal(s.receivables.receive(r.id).status, "recebida");
-  assert.throws(() => s.receivables.cancel(r.id), /recebida/);
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha123" });
+  assert.throws(() => s.receivables.cancel(r.id, { reason: "engano" }, dono), /recebida/);
   // fiado lançado à mão também exige o nome do cliente
   const fiado = { description: "Encomenda", paymentMethod: "fiado", amountCents: 5000, dueDate: addDays(today(), 10) };
   assert.throws(() => s.receivables.create(fiado), /nome do cliente/);

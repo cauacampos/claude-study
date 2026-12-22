@@ -4,6 +4,7 @@ import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { nowIso } from "../../shared/dates.js";
 import { cents, positiveCents } from "../../shared/validation.js";
 import type { PaymentMethodsService } from "../payment-methods/payment-methods.service.js";
+import type { AuditService } from "../audit/audit.service.js";
 
 export const openCashSchema = z.object({
   /** Troco inicial na gaveta. */
@@ -83,7 +84,7 @@ function toMovement(r: Row): CashMovement {
 export class CashService {
   constructor(
     private readonly db: Database,
-    private readonly deps: { paymentMethods: PaymentMethodsService },
+    private readonly deps: { paymentMethods: PaymentMethodsService; audit: AuditService },
   ) {}
 
   list(): CashSession[] {
@@ -146,11 +147,15 @@ export class CashService {
 
   open(input: z.input<typeof openCashSchema>, userId: number | null = null): CashSession {
     const d = openCashSchema.parse(input);
-    if (this.current()) throw new ConflictError("Já existe um caixa aberto; feche-o antes de abrir outro");
-    const { lastInsertRowid } = this.db
-      .prepare("INSERT INTO cash_sessions (opening_cents, notes, opened_by, opened_at) VALUES (?, ?, ?, ?)")
-      .run(d.openingCents, d.notes ?? null, userId, nowIso());
-    return this.get(Number(lastInsertRowid));
+    return transaction(this.db, () => {
+      if (this.current()) throw new ConflictError("Já existe um caixa aberto; feche-o antes de abrir outro");
+      const { lastInsertRowid } = this.db
+        .prepare("INSERT INTO cash_sessions (opening_cents, notes, opened_by, opened_at) VALUES (?, ?, ?, ?)")
+        .run(d.openingCents, d.notes ?? null, userId, nowIso());
+      const id = Number(lastInsertRowid);
+      this.deps.audit.record({ userId, action: "caixa.abrir", entity: "caixa", entityId: id, details: { openingCents: d.openingCents } });
+      return this.get(id);
+    });
   }
 
   /** Sangria: retirada de dinheiro da gaveta (ex.: levar ao cofre, pagar um entregador). */
@@ -188,6 +193,13 @@ export class CashService {
            WHERE id = ?`,
         )
         .run(expected, d.countedCents, d.countedCents - expected, notes, userId, nowIso(), session.id);
+      this.deps.audit.record({
+        userId,
+        action: "caixa.fechar",
+        entity: "caixa",
+        entityId: session.id,
+        details: { expectedCents: expected, countedCents: d.countedCents, differenceCents: d.countedCents - expected },
+      });
       return this.get(session.id);
     });
   }

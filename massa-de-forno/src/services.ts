@@ -15,29 +15,35 @@ import { CashService } from "./modules/cash/cash.service.js";
 import { RecurringPayablesService } from "./modules/payables/recurring.service.js";
 import { LoyaltyService } from "./modules/loyalty/loyalty.service.js";
 import { ReportsService } from "./modules/reports/reports.service.js";
+import { AuditService } from "./modules/audit/audit.service.js";
+import { PrivacyService } from "./modules/privacy/privacy.service.js";
 
 /**
  * Monta todos os serviços sobre um mesmo banco. É o único lugar que sabe
  * como as peças se conectam (injeção de dependência "manual").
  */
 export function createServices(db: Database) {
-  const users = new UsersService(db);
-  const customers = new CustomersService(db);
-  const ingredients = new IngredientsService(db);
-  const products = new ProductsService(db);
-  const tables = new TablesService(db);
-  const paymentMethods = new PaymentMethodsService(db);
-  const cash = new CashService(db, { paymentMethods });
-  const receivables = new ReceivablesService(db, { paymentMethods, cash });
-  const payables = new PayablesService(db);
+  const audit = new AuditService(db);
+  const users = new UsersService(db, { audit });
+  const customers = new CustomersService(db, { audit });
+  const ingredients = new IngredientsService(db, { audit });
+  const products = new ProductsService(db, { audit });
+  const tables = new TablesService(db, { audit });
+  const paymentMethods = new PaymentMethodsService(db, { audit });
+  const cash = new CashService(db, { paymentMethods, audit });
+  const receivables = new ReceivablesService(db, { paymentMethods, cash, audit });
+  const payables = new PayablesService(db, { audit });
   const recurringPayables = new RecurringPayablesService(db, { payables });
-  const loyalty = new LoyaltyService(db, { products, customers });
-  const orders = new OrdersService(db, { ingredients, products, tables, receivables, customers, loyalty });
-  const bills = new BillsService(db, { tables, orders, receivables, customers, loyalty });
+  const loyalty = new LoyaltyService(db, { products, customers, audit });
+  const orders = new OrdersService(db, { ingredients, products, tables, receivables, customers, loyalty, audit });
+  const bills = new BillsService(db, { tables, orders, receivables, customers, loyalty, audit });
   const suppliers = new SuppliersService(db);
   const purchases = new PurchasesService(db, { ingredients, suppliers, payables });
   const reports = new ReportsService(db, { orders, bills });
+  const privacy = new PrivacyService(db, { customers, audit, users });
   return {
+    audit,
+    privacy,
     users,
     customers,
     ingredients,

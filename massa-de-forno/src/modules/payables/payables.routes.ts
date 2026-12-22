@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { ADMIN } from "../../shared/auth.js";
-import { allow } from "../../http/auth.js";
+import { allow, currentUser } from "../../http/auth.js";
 import type { PayablesService } from "./payables.service.js";
 import { idParam } from "../../shared/validation.js";
 
@@ -23,8 +23,9 @@ export function payablesRoutes(service: PayablesService): Router {
   r.post("/:id/pay", (req, res) => {
     res.json(service.pay(idParam.parse(req.params.id)));
   });
+  // Cancelar: { "reason": "..." } (até 200 caracteres); fica quem/quando/por quê e entra na trilha.
   r.post("/:id/cancel", (req, res) => {
-    res.json(service.cancel(idParam.parse(req.params.id)));
+    res.json(service.cancel(idParam.parse(req.params.id), req.body ?? {}, currentUser(req)));
   });
   return r;
 }

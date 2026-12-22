@@ -21,14 +21,17 @@ import { cashRoutes } from "./modules/cash/cash.routes.js";
 import { recurringPayablesRoutes } from "./modules/payables/recurring.routes.js";
 import { loyaltyRoutes } from "./modules/loyalty/loyalty.routes.js";
 import { publicRoutes } from "./modules/public/public.routes.js";
+import { auditRoutes } from "./modules/audit/audit.routes.js";
+import { privacyRoutes, settingsRoutes } from "./modules/privacy/privacy.routes.js";
 import { requireAuth } from "./http/auth.js";
 import { parseTrustProxy } from "./http/trust-proxy.js";
 
 /**
  * Cria a aplicação HTTP. Recebe o banco por parâmetro para facilitar testes.
  * `trustProxy`: valor da variável TRUST_PROXY (padrão "loopback", ver http/trust-proxy.ts).
+ * `cookieSecure`: COOKIE_SECURE=true marca o cookie da sessão como Secure (só https).
  */
-export function createApp(db: Database, opts: { trustProxy?: string } = {}) {
+export function createApp(db: Database, opts: { trustProxy?: string; cookieSecure?: boolean } = {}) {
   const services = createServices(db);
   const app = express();
   app.disable("x-powered-by");
@@ -52,11 +55,12 @@ export function createApp(db: Database, opts: { trustProxy?: string } = {}) {
     res.setHeader("Cache-Control", "no-store");
     next();
   };
-  app.use("/auth", noStore, authRoutes(services.users));
+  app.use("/auth", noStore, authRoutes(services.users, { cookieSecure: opts.cookieSecure }));
   // Para os clientes, sem login: cardápio e pedido pelo QR code da mesa.
   app.use("/public", publicRoutes(services));
 
-  // Daqui para baixo, tudo exige login (header Authorization: Bearer <token>).
+  // Daqui para baixo, tudo exige login (Authorization: Bearer <token> ou o cookie mdf_session
+  // das telas, que exige X-Requested-With: massa-de-forno fora de GET/HEAD).
   app.use(requireAuth(services.users));
   app.use(noStore);
   app.use("/users", usersRoutes(services.users));
@@ -76,6 +80,9 @@ export function createApp(db: Database, opts: { trustProxy?: string } = {}) {
   app.use("/receivables", receivablesRoutes(services.receivables));
   app.use("/loyalty", loyaltyRoutes(services.loyalty));
   app.use("/reports", reportsRoutes(services.reports));
+  app.use("/audit", auditRoutes(services.audit));
+  app.use("/privacy", privacyRoutes(services.privacy));
+  app.use("/settings", settingsRoutes(services.privacy));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Rota não encontrada" });

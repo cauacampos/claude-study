@@ -1,6 +1,8 @@
 import { z } from "zod";
-import type { Database } from "../../db/connection.js";
-import { ConflictError, NotFoundError } from "../../shared/errors.js";
+import { type Database, transaction } from "../../db/connection.js";
+import { ConflictError, ForbiddenError, NotFoundError } from "../../shared/errors.js";
+import { type AuthUser, isAdmin } from "../../shared/auth.js";
+import { AuditService } from "../audit/audit.service.js";
 import { nowIso, today } from "../../shared/dates.js";
 import { dateOnly, positiveCents } from "../../shared/validation.js";
 
@@ -25,6 +27,18 @@ export const createPayableSchema = z.object({
   amountCents: positiveCents,
   dueDate: dateOnly,
   notes: z.string().trim().optional(),
+});
+
+/** Tamanho máximo do motivo do cancelamento (a tela usa o mesmo). */
+export const PAYABLE_CANCEL_REASON_MAX = 200;
+
+/** Cancelar conta a pagar: só dono/gerente, sempre com motivo. */
+export const cancelPayableSchema = z.object({
+  reason: z
+    .string({ error: "Informe o motivo do cancelamento" })
+    .trim()
+    .min(1, "Informe o motivo do cancelamento")
+    .max(PAYABLE_CANCEL_REASON_MAX, `Motivo com no máximo ${PAYABLE_CANCEL_REASON_MAX} caracteres`),
 });
 
 export const updatePayableSchema = createPayableSchema.partial();
@@ -54,6 +68,10 @@ export interface Payable {
   overdue: boolean;
   paidAt: string | null;
   notes: string | null;
+  /** Cancelamento: quem (id do usuário), quando e por quê. */
+  canceledBy: number | null;
+  canceledAt: string | null;
+  cancelReason: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -61,7 +79,14 @@ export interface Payable {
 type Row = Record<string, any>;
 
 export class PayablesService {
-  constructor(private readonly db: Database) {}
+  private readonly audit: AuditService;
+
+  constructor(
+    private readonly db: Database,
+    deps: { audit?: AuditService } = {},
+  ) {
+    this.audit = deps.audit ?? new AuditService(db);
+  }
 
   list(input: z.input<typeof payableFiltersSchema> = {}): Payable[] {
     const f = payableFiltersSchema.parse(input);
@@ -156,10 +181,33 @@ export class PayablesService {
     return this.get(id);
   }
 
-  cancel(id: number): Payable {
-    this.assertPending(id);
-    this.db.prepare("UPDATE payables SET status = 'cancelada', updated_at = ? WHERE id = ?").run(nowIso(), id);
-    return this.get(id);
+  /**
+   * Cancela uma conta pendente (lançada por engano, em duplicidade). Só dono/gerente, com
+   * motivo; guarda quem, quando e por quê, e entra na trilha com o valor, a categoria e o id do
+   * fornecedor (sem nome do fornecedor nem o motivo digitado).
+   */
+  cancel(id: number, input: z.input<typeof cancelPayableSchema>, actor: AuthUser): Payable {
+    if (!isAdmin(actor)) throw new ForbiddenError("Só dono ou gerente cancela conta a pagar");
+    const { reason } = cancelPayableSchema.parse(input);
+    return transaction(this.db, () => {
+      const p = this.assertPending(id);
+      const now = nowIso();
+      this.db
+        .prepare(
+          `UPDATE payables SET status = 'cancelada', canceled_by = ?, canceled_at = ?, cancel_reason = ?, updated_at = ?
+           WHERE id = ? AND status = 'pendente'`,
+        )
+        .run(actor.id, now, reason, now, id);
+      this.audit.record({
+        userId: actor.id,
+        action: "pagavel.cancelar",
+        entity: "pagavel",
+        entityId: id,
+        details: { amountCents: p.amountCents, category: p.category, ...(p.supplierId ? { supplierId: p.supplierId } : {}) },
+        at: now,
+      });
+      return this.get(id);
+    });
   }
 
   private supplierName(supplierId: number): string {
@@ -191,6 +239,9 @@ function toPayable(r: Row): Payable {
     overdue: r.status === "pendente" && r.due_date < today(),
     paidAt: r.paid_at,
     notes: r.notes,
+    canceledBy: r.canceled_by,
+    canceledAt: r.canceled_at,
+    cancelReason: r.cancel_reason,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

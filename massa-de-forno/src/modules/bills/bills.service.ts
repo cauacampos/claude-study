@@ -5,6 +5,7 @@ import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { formatLocalDateTime, nowIso, today } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
 import type { TablesService } from "../tables/tables.service.js";
+import type { AuditService } from "../audit/audit.service.js";
 import {
   ORDER_LIMITS,
   isCurrentBill,
@@ -146,8 +147,15 @@ export class BillsService {
       receivables: ReceivablesService;
       customers: CustomersService;
       loyalty: LoyaltyService;
+      audit: AuditService;
     },
   ) {}
+
+  /** Trilha: desconto da conta mudou (quem, de quanto para quanto). */
+  private recordDiscount(billId: number, fromCents: number, toCents: number | undefined, actorId: number | null): void {
+    if (toCents === undefined || toCents === fromCents) return;
+    this.deps.audit.record({ userId: actorId, action: "desconto.conta", entity: "conta", entityId: billId, details: { fromCents, toCents } });
+  }
 
   /**
    * Lista de contas. `role` = perfil de quem pede: garçom e caixa (quem não é gestão) só
@@ -242,6 +250,7 @@ export class BillsService {
         );
       // Desconto maior que subtotal + taxa daria total negativo (a transação desfaz a gravação).
       if (this.get(id).totals.totalCents < 0) throw new AppError("Desconto maior que o valor da conta");
+      this.recordDiscount(id, bill.totals.discountCents, d.discountCents, viewer?.id ?? null);
       return this.assertNotOverpaid(id);
     });
   }
@@ -317,6 +326,7 @@ export class BillsService {
   close(
     id: number,
     input: z.input<typeof closeBillSchema>,
+    actorId: number | null = null,
   ): { bill: Bill; receivables: Receivable[]; loyaltyReward: LoyaltyReward | null } {
     const d = closeBillSchema.parse(input);
     return transaction(this.db, () => {
@@ -330,6 +340,7 @@ export class BillsService {
       }
       if (d.discountCents !== undefined) {
         this.db.prepare("UPDATE table_bills SET discount_cents = ? WHERE id = ?").run(d.discountCents, id);
+        this.recordDiscount(id, bill.totals.discountCents, d.discountCents, actorId);
         bill = this.assertNotOverpaid(id);
       }
       if (bill.totals.totalCents < 0) throw new AppError("Desconto maior que o valor da conta");

@@ -23,6 +23,9 @@ export function openDatabase(path: string): Database {
       500,
     );
   }
+  // Apagar/sobrescrever zera o conteúdo antigo no arquivo (anonimização e retenção não deixam
+  // o dado legível nas páginas livres do banco). Backups feitos antes continuam com o dado.
+  db.exec("PRAGMA secure_delete = ON");
   db.exec(SCHEMA_SQL);
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   return db;

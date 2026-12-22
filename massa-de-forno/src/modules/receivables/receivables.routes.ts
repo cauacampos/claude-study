@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { CASHIER } from "../../shared/auth.js";
-import { allow } from "../../http/auth.js";
+import { ADMIN, CASHIER } from "../../shared/auth.js";
+import { allow, currentUser } from "../../http/auth.js";
 import type { ReceivablesService } from "./receivables.service.js";
 import { idParam } from "../../shared/validation.js";
 
@@ -20,8 +20,9 @@ export function receivablesRoutes(service: ReceivablesService): Router {
   r.post("/:id/receive", (req, res) => {
     res.json(service.receive(idParam.parse(req.params.id), req.body ?? {}));
   });
-  r.post("/:id/cancel", (req, res) => {
-    res.json(service.cancel(idParam.parse(req.params.id)));
+  // Cancelar: só dono/gerente, com { "reason": "..." } (até 200 caracteres); entra na trilha.
+  r.post("/:id/cancel", allow(ADMIN), (req, res) => {
+    res.json(service.cancel(idParam.parse(req.params.id), req.body ?? {}, currentUser(req)));
   });
   return r;
 }

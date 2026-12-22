@@ -1,7 +1,9 @@
 import { z } from "zod";
-import type { Database } from "../../db/connection.js";
+import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { nowIso } from "../../shared/dates.js";
+import { AuditService } from "../audit/audit.service.js";
+import type { AuthUser } from "../../shared/auth.js";
 
 export const createPaymentMethodSchema = z.object({
   /** Identificador usado nos pagamentos (ex.: "vale_refeicao"). Não muda depois de criado. */
@@ -56,7 +58,14 @@ function toMethod(r: Row): PaymentMethod {
  * fiado, outros) são criadas junto com o banco; taxas e prazos são editáveis.
  */
 export class PaymentMethodsService {
-  constructor(private readonly db: Database) {}
+  private readonly audit: AuditService;
+
+  constructor(
+    private readonly db: Database,
+    opts: { audit?: AuditService } = {},
+  ) {
+    this.audit = opts.audit ?? new AuditService(db);
+  }
 
   list(filters: { includeInactive?: boolean } = {}): PaymentMethod[] {
     const where = filters.includeInactive ? "" : "WHERE active = 1";
@@ -109,27 +118,47 @@ export class PaymentMethodsService {
     return this.get(d.code);
   }
 
-  /** Mudar taxa/prazo vale para os próximos pagamentos; os já registrados não mudam. */
-  update(code: string, input: z.input<typeof updatePaymentMethodSchema>): PaymentMethod {
+  /**
+   * Mudar taxa/prazo vale para os próximos pagamentos; os já registrados não mudam. Mudança de
+   * taxa ou prazo entra na trilha (antes e depois).
+   */
+  update(code: string, input: z.input<typeof updatePaymentMethodSchema>, actor?: AuthUser): PaymentMethod {
     const d = updatePaymentMethodSchema.parse(input);
     const c = this.get(code);
-    this.db
-      .prepare(
-        `UPDATE payment_methods SET name = ?, fee_percent = ?, settlement_days = ?, is_cash = ?, requires_customer = ?,
-           position = ?, active = ?, updated_at = ?
-         WHERE code = ?`,
-      )
-      .run(
-        d.name ?? c.name,
-        d.feePercent ?? c.feePercent,
-        d.settlementDays === undefined ? c.settlementDays : d.settlementDays,
-        (d.isCash ?? c.isCash) ? 1 : 0,
-        (d.requiresCustomer ?? c.requiresCustomer) ? 1 : 0,
-        d.position ?? c.position,
-        (d.active ?? c.active) ? 1 : 0,
-        nowIso(),
-        code,
-      );
-    return this.get(code);
+    return transaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE payment_methods SET name = ?, fee_percent = ?, settlement_days = ?, is_cash = ?, requires_customer = ?,
+             position = ?, active = ?, updated_at = ?
+           WHERE code = ?`,
+        )
+        .run(
+          d.name ?? c.name,
+          d.feePercent ?? c.feePercent,
+          d.settlementDays === undefined ? c.settlementDays : d.settlementDays,
+          (d.isCash ?? c.isCash) ? 1 : 0,
+          (d.requiresCustomer ?? c.requiresCustomer) ? 1 : 0,
+          d.position ?? c.position,
+          (d.active ?? c.active) ? 1 : 0,
+          nowIso(),
+          code,
+        );
+      const after = this.get(code);
+      if (after.feePercent !== c.feePercent || after.settlementDays !== c.settlementDays) {
+        this.audit.record({
+          userId: actor?.id,
+          action: "pagamento.forma",
+          entity: "forma_pagamento",
+          details: {
+            code,
+            feeFrom: c.feePercent,
+            feeTo: after.feePercent,
+            daysFrom: c.settlementDays,
+            daysTo: after.settlementDays,
+          },
+        });
+      }
+      return after;
+    });
   }
 }

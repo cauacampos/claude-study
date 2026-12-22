@@ -18,7 +18,7 @@ export function tablesRoutes(service: TablesService, bills: BillsService): Route
     res.json(service.listQrCodes());
   });
   r.post("/:id/qr-code", allow(ADMIN), (req, res) => {
-    res.json(service.regenerateQrCode(idParam.parse(req.params.id)));
+    res.json(service.regenerateQrCode(idParam.parse(req.params.id), currentUser(req)));
   });
   r.get("/:id", allow(EVERYONE), (req, res) => {
     res.json(service.get(idParam.parse(req.params.id)));

@@ -10,7 +10,7 @@ export function loyaltyRoutes(service: LoyaltyService): Router {
     res.json(service.settings());
   });
   r.put("/settings", allow(ADMIN), (req, res) => {
-    res.json(service.updateSettings(req.body));
+    res.json(service.updateSettings(req.body, currentUser(req)));
   });
   // Cartão do cliente: carimbos e prêmios disponíveis
   r.get("/customers/:id", allow(FLOOR), (req, res) => {

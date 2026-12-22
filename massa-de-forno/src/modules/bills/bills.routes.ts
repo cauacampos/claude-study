@@ -51,7 +51,7 @@ export function billsRoutes(service: BillsService): Router {
   // Paga o que falta e libera a(s) mesa(s)
   r.post("/:id/close", allow(CASHIER), (req, res) => {
     assertCanDiscount(req, req.body);
-    res.json(service.close(idParam.parse(req.params.id), req.body));
+    res.json(service.close(idParam.parse(req.params.id), req.body, currentUser(req).id));
   });
   // Juntar mesa (livre ou com conta, que é unida a esta)
   r.post("/:id/tables", allow(FLOOR), (req, res) => {

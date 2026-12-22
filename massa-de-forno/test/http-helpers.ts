@@ -11,7 +11,8 @@ export const PASSWORD = "senha123";
  * `as(role)` devolve funções get/post/patch/del já autenticadas como aquele perfil.
  */
 export async function startApi() {
-  const { app, services } = createApp(openDatabase(":memory:"));
+  const db = openDatabase(":memory:");
+  const { app, services } = createApp(db);
   const server: Server = app.listen(0);
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
 
@@ -46,9 +47,10 @@ export async function startApi() {
       get: (path: string) => call("GET", path, undefined, token),
       post: (path: string, body: unknown = {}) => call("POST", path, body, token),
       patch: (path: string, body: unknown) => call("PATCH", path, body, token),
+      put: (path: string, body: unknown) => call("PUT", path, body, token),
       del: (path: string) => call("DELETE", path, undefined, token),
     };
   };
 
-  return { services, base, call, as, close: () => server.close() };
+  return { db, services, base, call, as, close: () => server.close() };
 }

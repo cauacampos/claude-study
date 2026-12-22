@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -51,10 +51,41 @@ CREATE TABLE IF NOT EXISTS customers (
   address        TEXT,             -- endereço de entrega padrão
   address_notes  TEXT,             -- complemento / ponto de referência
   birth_date     TEXT,             -- YYYY-MM-DD
-  notes          TEXT,             -- ex.: "alérgico a camarão"
+  notes          TEXT,             -- observação interna da gestão (sem dado de saúde: alergia vai na obs. do pedido)
   active         INTEGER NOT NULL DEFAULT 1,
+  -- Consentimentos (LGPD): data em que o cliente aceitou; NULL = não aceitou (ou revogou).
+  loyalty_consent_at    TEXT,
+  marketing_consent_at  TEXT,
+  -- Anonimizado (pedido do titular ou retenção): contato apagado, vendas mantidas.
+  anonymized_at  TEXT,
   created_at     TEXT    NOT NULL,
   updated_at     TEXT    NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- TRILHA DE AUDITORIA E CONFIGURAÇÕES
+-- ---------------------------------------------------------------------------
+-- Quem fez o quê e quando (cancelamentos, descontos, caixa, preços, usuários, LGPD).
+-- Sem dado pessoal de cliente em details (nada de nome, telefone ou IP). Guardada 5 anos.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  at         TEXT    NOT NULL,
+  user_id    INTEGER REFERENCES users(id), -- NULL = o próprio sistema (ex.: retenção automática)
+  -- "Foto" de quem fez, no momento da ação (não muda se o usuário for renomeado depois).
+  user_username TEXT,
+  user_name     TEXT,
+  action     TEXT    NOT NULL,
+  entity     TEXT    NOT NULL,
+  entity_id  INTEGER,
+  details    TEXT    -- JSON curto
+);
+CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
+
+-- Configurações simples (chave/valor). Ex.: privacy_contact (contato do aviso de privacidade).
+CREATE TABLE IF NOT EXISTS app_settings (
+  key         TEXT PRIMARY KEY,
+  value       TEXT,
+  updated_at  TEXT NOT NULL
 );
 
 -- ---------------------------------------------------------------------------
@@ -437,6 +468,10 @@ CREATE TABLE IF NOT EXISTS payables (
   status        TEXT    NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','paga','cancelada')),
   paid_at       TEXT,
   notes         TEXT,
+  -- Cancelamento (só dono/gerente, com motivo): quem, quando e por quê.
+  canceled_by   INTEGER REFERENCES users(id),
+  canceled_at   TEXT,
+  cancel_reason TEXT,
   created_at    TEXT    NOT NULL,
   updated_at    TEXT    NOT NULL
 );
@@ -458,6 +493,10 @@ CREATE TABLE IF NOT EXISTS receivables (
   received_at     TEXT,
   customer_name   TEXT,
   notes           TEXT,
+  -- Cancelamento (só dono/gerente, com motivo): quem, quando e por quê.
+  canceled_by     INTEGER REFERENCES users(id),
+  canceled_at     TEXT,
+  cancel_reason   TEXT,
   created_at      TEXT    NOT NULL,
   updated_at      TEXT    NOT NULL
 );

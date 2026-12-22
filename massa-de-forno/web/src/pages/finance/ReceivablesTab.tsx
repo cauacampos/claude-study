@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Banknote, Plus, X } from "lucide-react";
 import { api } from "../../api/client";
+import { ADMIN, can, useAuth } from "../../auth/AuthContext";
 import type { PaymentMethod, Receivable } from "../../api/types";
 import { Modal } from "../../components/Modal";
 import { addDays, brDate, brDateTime, daysUntil, isoDate, money, parseCents } from "../../lib/format";
 import { usePolling } from "../../lib/usePolling";
 import { currentMonth, dueLabel, methodName, monthRange } from "./finance";
 import { ConfirmModal, Feedback, SummaryCards, useSubmit } from "./ui";
+
+/** Mesmo limite da API (RECEIVABLE_CANCEL_REASON_MAX). */
+const CANCEL_REASON_MAX = 200;
 
 type Filter = "aberto" | "vencida" | "recebida" | "cancelada";
 
@@ -26,6 +30,9 @@ const EMPTY: Record<Filter, string> = {
 
 /** Contas a receber: cartão a cair, fiado e lançamentos manuais. */
 export function ReceivablesTab() {
+  const { user } = useAuth();
+  // Cancelar é só da gestão (a API recusa o caixa com 403).
+  const canCancel = can(user, ADMIN);
   const [filter, setFilter] = useState<Filter>("aberto");
   const [month, setMonth] = useState(currentMonth());
   const isDone = filter === "recebida" || filter === "cancelada";
@@ -133,6 +140,7 @@ export function ReceivablesTab() {
                         {r.customerName && ` · ${r.customerName}`} · vence {brDate(r.dueDate)}
                         {r.status === "recebida" && r.receivedAt && ` · recebida ${brDateTime(r.receivedAt)}`}
                         {r.notes && ` · ${r.notes}`}
+                        {r.status === "cancelada" && r.cancelReason && ` · cancelada: ${r.cancelReason}`}
                       </small>
                     </div>
                     <div className="finance-row__value">
@@ -150,9 +158,11 @@ export function ReceivablesTab() {
                         <button type="button" className="btn btn--small" onClick={() => setAction({ kind: "pagou", r })}>
                           <Banknote size={14} aria-hidden /> Cliente pagou
                         </button>
-                        <button type="button" className="icon-btn icon-btn--ghost" aria-label={`Cancelar ${r.description}`} onClick={() => setAction({ kind: "cancelar", r })}>
-                          <X size={16} />
-                        </button>
+                        {canCancel && (
+                          <button type="button" className="icon-btn icon-btn--ghost" aria-label={`Cancelar ${r.description}`} onClick={() => setAction({ kind: "cancelar", r })}>
+                            <X size={16} />
+                          </button>
+                        )}
                       </div>
                     )}
                   </li>
@@ -189,24 +199,51 @@ export function ReceivablesTab() {
       {action && action !== "nova" && action.kind === "pagou" && methods && (
         <PaidModal receivable={action.r} methods={methods} onClose={() => setAction(null)} onDone={() => finish(`"${action.r.description}" recebida no caixa.`)} />
       )}
-      {action && action !== "nova" && action.kind === "cancelar" && (
-        <ConfirmModal
-          title="Cancelar conta a receber?"
-          confirmLabel="Cancelar conta"
-          danger
-          onClose={() => setAction(null)}
-          onConfirm={async () => {
-            await api(`/receivables/${action.r.id}/cancel`, { method: "POST" });
-            await finish(`"${action.r.description}" cancelada.`);
-          }}
-        >
-          <p>
-            {action.r.description} ({money(action.r.amountCents)}) deixa de ser cobrada. Use quando o valor não vai mais entrar (ex.:
-            lançada por engano).
-          </p>
-        </ConfirmModal>
+      {canCancel && action && action !== "nova" && action.kind === "cancelar" && (
+        <CancelModal receivable={action.r} onClose={() => setAction(null)} onDone={() => finish(`"${action.r.description}" cancelada.`)} />
       )}
     </>
+  );
+}
+
+/** Cancelar (dono/gerente): o motivo é obrigatório e fica guardado com quem cancelou e quando. */
+function CancelModal({ receivable: r, onClose, onDone }: { receivable: Receivable; onClose: () => void; onDone: () => Promise<void> }) {
+  const [reason, setReason] = useState("");
+  const { busy, error, setError, submit } = useSubmit();
+  return (
+    <Modal title="Cancelar conta a receber?" onClose={onClose}>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!reason.trim()) return setError("Informe o motivo do cancelamento.");
+          void submit(async () => {
+            await api(`/receivables/${r.id}/cancel`, { method: "POST", body: { reason: reason.trim() } });
+            await onDone();
+          });
+        }}
+      >
+        <p>
+          {r.description} ({money(r.amountCents)}) deixa de ser cobrada. Use quando o valor não vai mais entrar (ex.: lançada por
+          engano). Fica registrado quem cancelou e quando.
+        </p>
+        <label className="field">
+          <span>Motivo</span>
+          <textarea value={reason} rows={3} maxLength={CANCEL_REASON_MAX} onChange={(e) => setReason(e.target.value)} placeholder="ex.: lançada em duplicidade" />
+          <small className="muted">
+            {reason.length}/{CANCEL_REASON_MAX} · não escreva dados do cliente aqui
+          </small>
+        </label>
+        {error && (
+          <p className="alert" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="btn btn--primary btn--danger" disabled={busy}>
+          {busy ? "Aguarde…" : "Cancelar conta"}
+        </button>
+      </form>
+    </Modal>
   );
 }
 

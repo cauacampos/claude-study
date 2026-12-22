@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { Database } from "../../db/connection.js";
+import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { nowIso } from "../../shared/dates.js";
+import { AuditService } from "../audit/audit.service.js";
+import type { AuthUser } from "../../shared/auth.js";
 
 export const TABLE_STATUSES = ["livre", "ocupada", "reservada", "inativa"] as const;
 export type TableStatus = (typeof TABLE_STATUSES)[number];
@@ -51,7 +53,14 @@ type Row = Record<string, any>;
 const newQrToken = () => randomBytes(12).toString("base64url");
 
 export class TablesService {
-  constructor(private readonly db: Database) {}
+  private readonly audit: AuditService;
+
+  constructor(
+    private readonly db: Database,
+    opts: { audit?: AuditService } = {},
+  ) {
+    this.audit = opts.audit ?? new AuditService(db);
+  }
 
   list(filters: { status?: TableStatus } = {}): RestaurantTable[] {
     const rows = filters.status
@@ -105,10 +114,14 @@ export class TablesService {
   }
 
   /** Troca o código da mesa (ex.: foto do QR vazou): o QR antigo para de funcionar. */
-  regenerateQrCode(id: number): TableQrCode {
-    this.get(id);
-    this.db.prepare("UPDATE tables SET qr_token = ?, updated_at = ? WHERE id = ?").run(newQrToken(), nowIso(), id);
-    return this.listQrCodes().find((q) => q.tableId === id)!;
+  /** Entra na trilha (quem trocou e quando; o código não vai para a trilha). */
+  regenerateQrCode(id: number, actor?: AuthUser): TableQrCode {
+    const table = this.get(id);
+    return transaction(this.db, () => {
+      this.db.prepare("UPDATE tables SET qr_token = ?, updated_at = ? WHERE id = ?").run(newQrToken(), nowIso(), id);
+      this.audit.record({ userId: actor?.id, action: "mesa.qr", entity: "mesa", entityId: id, details: { number: table.number } });
+      return this.listQrCodes().find((q) => q.tableId === id)!;
+    });
   }
 
   /** Mesa do QR code; código desconhecido ou mesa inativa = "QR code inválido". */

@@ -7,6 +7,7 @@ import { useAuth } from "../auth/AuthContext";
 import { Logo } from "../components/Logo";
 import { MenuBrowser } from "../components/MenuBrowser";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { PrivacyLink } from "./PrivacyNoticePage";
 
 /** Página inicial: cardápio aberto aos clientes, sem login. A equipe entra pelo link no topo. */
 export function CatalogPage() {
@@ -50,6 +51,7 @@ export function CatalogPage() {
           title="Cardápio"
           intro="Massas feitas no forno, na hora. Escolha com calma e faça o pedido com o garçom ou no balcão."
         />
+        <PrivacyLink />
       </main>
     </div>
   );

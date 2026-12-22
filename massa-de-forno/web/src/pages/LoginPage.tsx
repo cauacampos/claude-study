@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthContext";
 import { Logo } from "../components/Logo";
 import { PasswordInput } from "../components/PasswordInput";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { PrivacyLink } from "./PrivacyNoticePage";
 
 export function LoginPage() {
   const { user, login } = useAuth();
@@ -89,6 +90,7 @@ export function LoginPage() {
           <br />
           <Link to="/">Ver o cardápio</Link>
         </p>
+        <PrivacyLink />
       </form>
     </div>
   );

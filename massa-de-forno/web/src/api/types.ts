@@ -10,7 +10,8 @@ export interface User {
 }
 
 export interface LoginResponse {
-  token: string;
+  /** Só para clientes da API: a tela manda X-Requested-With e recebe o login só no cookie. */
+  token?: string;
   expiresAt: string;
   user: User;
   /** Aparelho conhecido: mandar no próximo login deste usuário. */
@@ -153,6 +154,10 @@ export interface Receivable {
   receivedAt: string | null;
   customerName: string | null;
   notes: string | null;
+  /** Cancelamento (só dono/gerente): quem, quando e por quê. */
+  canceledBy: number | null;
+  canceledAt: string | null;
+  cancelReason: string | null;
 }
 
 export const PAYABLE_CATEGORIES = ["fornecedor", "aluguel", "energia", "agua", "gas", "salario", "imposto", "manutencao", "outros"] as const;
@@ -173,6 +178,10 @@ export interface Payable {
   overdue: boolean;
   paidAt: string | null;
   notes: string | null;
+  /** Cancelamento: quem (id do usuário), quando e por quê. */
+  canceledBy: number | null;
+  canceledAt: string | null;
+  cancelReason: string | null;
 }
 
 export interface RecurringPayable {
@@ -384,6 +393,112 @@ export interface Customer {
   phone: string | null;
   address: string | null;
   addressNotes: string | null;
+}
+
+/** Cadastro completo do cliente (só dono/gerente recebem). */
+export interface FullCustomer extends Customer {
+  email: string | null;
+  birthDate: string | null;
+  notes: string | null;
+  active: boolean;
+  loyaltyConsentAt: string | null;
+  marketingConsentAt: string | null;
+  anonymizedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerHistory {
+  purchases: number;
+  totalSpentCents: number;
+  averageTicketCents: number;
+  lastPurchaseAt: string | null;
+  openTabCents: number;
+}
+
+/** GET /customers/:id para a gestão: cadastro + resumo de compras. */
+export type CustomerDetail = FullCustomer & { history: CustomerHistory };
+
+/** GET /public/privacy */
+export interface PublicPrivacyInfo {
+  contact: string | null;
+  customerRetentionDays: number;
+}
+
+/** POST /privacy/retention/run */
+export interface RetentionResult {
+  ranAt: string;
+  cutoff: string;
+  anonymized: number;
+  skipped: number;
+  /** Clientes em que a anonimização deu erro (a rodada continuou com os outros). */
+  failed: number;
+  auditPurged: number;
+  sessionsPurged: number;
+  /** A trava segurou a rodada (nada foi feito); rode de novo com { force: true } se estiver certo. */
+  blocked: { reason: "relogio" | "salto" | "volume" | "trilha"; message: string; candidates: number; activeCustomers: number } | null;
+}
+
+/** Motivo da anonimização (mesma lista da API: ANONYMIZE_REASONS). */
+export const ANONYMIZE_REASONS = {
+  pedido_do_titular: "Pedido do cliente (titular)",
+  retencao: "Prazo de retenção",
+  outro: "Outro motivo",
+} as const;
+export type AnonymizeReason = keyof typeof ANONYMIZE_REASONS;
+
+/** Ações da trilha de auditoria (mesma lista da API: AUDIT_ACTIONS). */
+export const AUDIT_ACTIONS = {
+  "usuario.criar": "Usuário criado",
+  "usuario.editar": "Usuário editado",
+  "usuario.perfil": "Perfil alterado",
+  "usuario.desativar": "Usuário desativado",
+  "usuario.ativar": "Usuário reativado",
+  "usuario.senha": "Senha redefinida",
+  "usuario.desbloquear": "Login desbloqueado",
+  "rede.liberar": "Rede liberada",
+  "pedido.cancelar": "Pedido cancelado",
+  "item.cancelar": "Item cancelado",
+  "desconto.pedido": "Desconto no pedido",
+  "desconto.conta": "Desconto na conta",
+  "caixa.abrir": "Caixa aberto",
+  "caixa.fechar": "Caixa fechado",
+  "cliente.exportar": "Dados do cliente exportados",
+  "cliente.anonimizar": "Cliente anonimizado",
+  "consentimento.fidelidade": "Consentimento da fidelidade",
+  "consentimento.marketing": "Consentimento de marketing",
+  "retencao.executar": "Retenção executada",
+  "retencao.travada": "Retenção travada (não rodou)",
+  "privacidade.contato": "Contato de privacidade alterado",
+  "recebivel.cancelar": "Conta a receber cancelada",
+  "pagavel.cancelar": "Conta a pagar cancelada",
+  "produto.preco": "Preço de produto alterado",
+  "produto.receita": "Ficha técnica alterada",
+  "insumo.custo": "Custo de insumo alterado",
+  "pagamento.forma": "Taxa/prazo de forma de pagamento",
+  "fidelidade.config": "Configuração da fidelidade",
+  "mesa.qr": "QR code da mesa trocado",
+} as const;
+export type AuditAction = keyof typeof AUDIT_ACTIONS;
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  userId: number | null;
+  /** Usuário e nome de quem fez, gravados na hora da ação (null = o sistema). */
+  username: string | null;
+  userName: string | null;
+  action: AuditAction;
+  entity: string;
+  entityId: number | null;
+  details: Record<string, unknown> | null;
+}
+
+export interface AuditPage {
+  items: AuditEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 /** Cardápio aberto ao público (GET /public/menu): sem custo, ficha técnica ou setor. */

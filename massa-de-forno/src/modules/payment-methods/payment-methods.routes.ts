@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { PaymentMethodsService } from "./payment-methods.service.js";
 import { ADMIN, CASHIER } from "../../shared/auth.js";
-import { allow } from "../../http/auth.js";
+import { allow, currentUser } from "../../http/auth.js";
 
 export function paymentMethodsRoutes(service: PaymentMethodsService): Router {
   const r = Router();
@@ -16,7 +16,7 @@ export function paymentMethodsRoutes(service: PaymentMethodsService): Router {
     res.status(201).json(service.create(req.body));
   });
   r.patch("/:code", allow(ADMIN), (req, res) => {
-    res.json(service.update(String(req.params.code), req.body));
+    res.json(service.update(String(req.params.code), req.body, currentUser(req)));
   });
   return r;
 }

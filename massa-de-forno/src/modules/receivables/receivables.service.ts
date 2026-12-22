@@ -1,10 +1,24 @@
 import { z } from "zod";
 import { type Database, transaction } from "../../db/connection.js";
-import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
+import { AppError, ConflictError, ForbiddenError, NotFoundError } from "../../shared/errors.js";
 import { addDays, nowIso, today } from "../../shared/dates.js";
 import { dateOnly, positiveCents } from "../../shared/validation.js";
 import type { PaymentMethodsService } from "../payment-methods/payment-methods.service.js";
 import type { CashService } from "../cash/cash.service.js";
+import type { AuditService } from "../audit/audit.service.js";
+import { type AuthUser, isAdmin } from "../../shared/auth.js";
+
+/** Tamanho máximo do motivo do cancelamento (a tela usa o mesmo). */
+export const RECEIVABLE_CANCEL_REASON_MAX = 200;
+
+/** Cancelar conta a receber: só dono/gerente, sempre com motivo. */
+export const cancelReceivableSchema = z.object({
+  reason: z
+    .string({ error: "Informe o motivo do cancelamento" })
+    .trim()
+    .min(1, "Informe o motivo do cancelamento")
+    .max(RECEIVABLE_CANCEL_REASON_MAX, `Motivo com no máximo ${RECEIVABLE_CANCEL_REASON_MAX} caracteres`),
+});
 
 /**
  * Lista de pagamentos usada para fechar um pedido de balcão/delivery ou uma conta de mesa.
@@ -60,6 +74,10 @@ export interface Receivable {
   receivedAt: string | null;
   customerName: string | null;
   notes: string | null;
+  /** Cancelamento: quem (id do usuário), quando e por quê. */
+  canceledBy: number | null;
+  canceledAt: string | null;
+  cancelReason: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -69,7 +87,7 @@ type Row = Record<string, any>;
 export class ReceivablesService {
   constructor(
     private readonly db: Database,
-    private readonly deps: { paymentMethods: PaymentMethodsService; cash: CashService },
+    private readonly deps: { paymentMethods: PaymentMethodsService; cash: CashService; audit: AuditService },
   ) {}
 
   /**
@@ -251,11 +269,34 @@ export class ReceivablesService {
     });
   }
 
-  cancel(id: number): Receivable {
-    const r = this.get(id);
-    if (r.status !== "pendente") throw new ConflictError(`Conta a receber ${id} está "${r.status}"`);
-    this.db.prepare("UPDATE receivables SET status = 'cancelada', updated_at = ? WHERE id = ?").run(nowIso(), id);
-    return this.get(id);
+  /**
+   * Cancela uma conta pendente (o valor não vai mais entrar: lançada por engano, fiado
+   * perdoado). Só dono/gerente, com motivo; guarda quem, quando e por quê, e entra na trilha
+   * com o valor e a forma de pagamento (sem o nome do cliente nem o motivo digitado).
+   */
+  cancel(id: number, input: z.input<typeof cancelReceivableSchema>, actor: AuthUser): Receivable {
+    if (!isAdmin(actor)) throw new ForbiddenError("Só dono ou gerente cancela conta a receber");
+    const { reason } = cancelReceivableSchema.parse(input);
+    return transaction(this.db, () => {
+      const r = this.get(id);
+      if (r.status !== "pendente") throw new ConflictError(`Conta a receber ${id} está "${r.status}"`);
+      const now = nowIso();
+      this.db
+        .prepare(
+          `UPDATE receivables SET status = 'cancelada', canceled_by = ?, canceled_at = ?, cancel_reason = ?, updated_at = ?
+           WHERE id = ? AND status = 'pendente'`,
+        )
+        .run(actor.id, now, reason, now, id);
+      this.deps.audit.record({
+        userId: actor.id,
+        action: "recebivel.cancelar",
+        entity: "recebivel",
+        entityId: id,
+        details: { amountCents: r.amountCents, paymentMethod: r.paymentMethod },
+        at: now,
+      });
+      return this.get(id);
+    });
   }
 }
 
@@ -278,6 +319,9 @@ function toReceivable(r: Row): Receivable {
     receivedAt: r.received_at,
     customerName: r.customer_name,
     notes: r.notes,
+    canceledBy: r.canceled_by,
+    canceledAt: r.canceled_at,
+    cancelReason: r.cancel_reason,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

@@ -9,6 +9,7 @@ import {
   LogOut,
   Menu,
   Package,
+  ShieldCheck,
   UtensilsCrossed,
   Users,
   Wallet,
@@ -39,6 +40,7 @@ export const NAV: NavItem[] = [
   { to: "/financeiro", label: "Financeiro", icon: Wallet, roles: CASHIER },
   { to: "/relatorios", label: "Relatórios", icon: BarChart3, roles: ADMIN },
   { to: "/usuarios", label: "Usuários", icon: Users, roles: ADMIN },
+  { to: "/privacidade-gestao", label: "Privacidade", icon: ShieldCheck, roles: ADMIN },
 ];
 
 /** Estrutura das telas logadas: barra de cima (logo, menu, tema, usuário) + conteúdo. */

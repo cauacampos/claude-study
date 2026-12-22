@@ -4,6 +4,7 @@ import { AppError } from "../../shared/errors.js";
 import type { ProductsService } from "../products/products.service.js";
 import type { TablesService } from "../tables/tables.service.js";
 import type { OrdersService } from "../orders/orders.service.js";
+import type { PrivacyService } from "../privacy/privacy.service.js";
 import { RateLimiter, clientIp, rateLimit, tooMany } from "../../http/rate-limit.js";
 
 /**
@@ -28,7 +29,12 @@ const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
  * Rotas abertas aos clientes, sem login. Só o cardápio e o pedido pelo QR code da mesa;
  * a mesa é identificada pelo código secreto do QR (nunca pelo número).
  */
-export function publicRoutes(deps: { products: ProductsService; tables: TablesService; orders: OrdersService }): Router {
+export function publicRoutes(deps: {
+  products: ProductsService;
+  tables: TablesService;
+  orders: OrdersService;
+  privacy: PrivacyService;
+}): Router {
   const r = Router();
   const wait = "Muitas requisições deste aparelho. Aguarde um minuto e tente de novo.";
 
@@ -87,6 +93,10 @@ export function publicRoutes(deps: { products: ProductsService; tables: TablesSe
 
   r.get("/menu", menuLimit, (_req, res) => {
     res.json(deps.products.publicMenu());
+  });
+  // Aviso de privacidade: contato configurado pela gestão (ou null) e o prazo de retenção.
+  r.get("/privacy", menuLimit, (_req, res) => {
+    res.json(deps.privacy.publicInfo());
   });
   // Mesa do QR code: só o número (para a tela "Mesa 3")
   r.get("/tables/:token", (_req, res) => {

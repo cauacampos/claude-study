@@ -3,6 +3,8 @@ import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
 import { addDays, nowIso, today } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
+import { AuditService } from "../audit/audit.service.js";
+import type { AuthUser } from "../../shared/auth.js";
 
 // ---------------------------------------------------------------------------
 // Unidades e conversão
@@ -203,7 +205,14 @@ const FEFO_ORDER = "ORDER BY expires_at IS NULL, expires_at, id";
 // Serviço
 // ---------------------------------------------------------------------------
 export class IngredientsService {
-  constructor(private readonly db: Database) {}
+  private readonly audit: AuditService;
+
+  constructor(
+    private readonly db: Database,
+    opts: { audit?: AuditService } = {},
+  ) {
+    this.audit = opts.audit ?? new AuditService(db);
+  }
 
   list(filters: { lowStock?: boolean; includeInactive?: boolean } = {}): Ingredient[] {
     const where: string[] = [];
@@ -253,7 +262,8 @@ export class IngredientsService {
     });
   }
 
-  update(id: number, input: z.input<typeof updateIngredientSchema>): Ingredient {
+  /** Custo digitado à mão (PATCH) entra na trilha (antes e depois); o do recebimento de compra fica no pedido de compra. */
+  update(id: number, input: z.input<typeof updateIngredientSchema>, actor?: AuthUser): Ingredient {
     const data = updateIngredientSchema.parse(input);
     const current = this.get(id);
     if (data.name && data.name !== current.name) this.ensureUniqueName(data.name);
@@ -265,25 +275,36 @@ export class IngredientsService {
     const unit = data.unit ?? current.unit;
     const purchaseUnit = data.purchaseUnit === undefined ? current.purchaseUnit : data.purchaseUnit;
     if (purchaseUnit) this.factorFor(id, unit, purchaseUnit, current.name);
-    this.db
-      .prepare(
-        `UPDATE ingredients SET name = ?, unit = ?, min_stock = ?, max_stock = ?, cost_per_unit_cents = ?,
-           preferred_supplier_id = ?, purchase_unit = ?, active = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
-        data.name ?? current.name,
-        unit,
-        data.minStock ?? current.minStock,
-        data.maxStock === undefined ? current.maxStock : data.maxStock,
-        data.costPerUnitCents ?? current.costPerUnitCents,
-        data.preferredSupplierId === undefined ? current.preferredSupplierId : data.preferredSupplierId,
-        purchaseUnit,
-        (data.active ?? current.active) ? 1 : 0,
-        nowIso(),
-        id,
-      );
-    return this.get(id);
+    return transaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE ingredients SET name = ?, unit = ?, min_stock = ?, max_stock = ?, cost_per_unit_cents = ?,
+             preferred_supplier_id = ?, purchase_unit = ?, active = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          data.name ?? current.name,
+          unit,
+          data.minStock ?? current.minStock,
+          data.maxStock === undefined ? current.maxStock : data.maxStock,
+          data.costPerUnitCents ?? current.costPerUnitCents,
+          data.preferredSupplierId === undefined ? current.preferredSupplierId : data.preferredSupplierId,
+          purchaseUnit,
+          (data.active ?? current.active) ? 1 : 0,
+          nowIso(),
+          id,
+        );
+      if (data.costPerUnitCents !== undefined && data.costPerUnitCents !== current.costPerUnitCents) {
+        this.audit.record({
+          userId: actor?.id,
+          action: "insumo.custo",
+          entity: "insumo",
+          entityId: id,
+          details: { fromCents: current.costPerUnitCents, toCents: data.costPerUnitCents },
+        });
+      }
+      return this.get(id);
+    });
   }
 
   // -------------------------------------------------------------------------

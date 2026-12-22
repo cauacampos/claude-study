@@ -16,6 +16,8 @@ import { TablesPage } from "./pages/tables/TablesPage";
 import { StockPage } from "./pages/stock/StockPage";
 import { FinancePage } from "./pages/finance/FinancePage";
 import { ReportsPage } from "./pages/reports/ReportsPage";
+import { PrivacyNoticePage } from "./pages/PrivacyNoticePage";
+import { PrivacyPage } from "./pages/privacy/PrivacyPage";
 
 export function App() {
   return (
@@ -24,6 +26,8 @@ export function App() {
       <Route path="/" element={<CatalogPage />} />
       {/* QR code da mesa: o cliente pede sem login (o garçom confirma). */}
       <Route path="/mesa/:token" element={<TableOrderPage />} />
+      {/* Aviso de privacidade (LGPD), aberto a todos. */}
+      <Route path="/privacidade" element={<PrivacyNoticePage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/primeiro-acesso" element={<SetupPage />} />
       <Route
@@ -92,7 +96,15 @@ export function App() {
             </RequireRole>
           }
         />
-        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa", "/mesas", "/cozinha", "/estoque", "/financeiro", "/relatorios"].includes(n.to)).map((n) => (
+        <Route
+          path="privacidade-gestao"
+          element={
+            <RequireRole roles={ADMIN}>
+              <PrivacyPage />
+            </RequireRole>
+          }
+        />
+        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa", "/mesas", "/cozinha", "/estoque", "/financeiro", "/relatorios", "/privacidade-gestao"].includes(n.to)).map((n) => (
           <Route key={n.to} path={n.to.slice(1)} element={<ComingSoonPage title={n.label} />} />
         ))}
       </Route>

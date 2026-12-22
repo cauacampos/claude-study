@@ -153,9 +153,11 @@ transaction(db, () => {
     phone: "11999990000",
     address: "Rua das Flores, 10",
     addressNotes: "apto 12",
+    loyaltyConsent: true, // aceitou participar da fidelidade (consentimento registrado)
   });
   s.customers.create({ name: "Carlos Lima", phone: "11988887777", address: "Av. Brasil, 500" });
 
+  // Aviso de privacidade: o contato fica vazio (a gestão configura na tela Privacidade).
   for (let n = 1; n <= 8; n++) s.tables.create({ number: n, seats: n <= 4 ? 4 : 2 });
 
   // Contas fixas do mês: modelos recorrentes que geram as contas a pagar

@@ -3,6 +3,8 @@ import { type Database, transaction } from "../../db/connection.js";
 import { AppError, NotFoundError } from "../../shared/errors.js";
 import { nowIso } from "../../shared/dates.js";
 import { cents } from "../../shared/validation.js";
+import { AuditService } from "../audit/audit.service.js";
+import type { AuthUser } from "../../shared/auth.js";
 
 // ---------------------------------------------------------------------------
 // Tipos e validações
@@ -129,7 +131,14 @@ type Row = Record<string, any>;
 // Serviço
 // ---------------------------------------------------------------------------
 export class ProductsService {
-  constructor(private readonly db: Database) {}
+  private readonly audit: AuditService;
+
+  constructor(
+    private readonly db: Database,
+    opts: { audit?: AuditService } = {},
+  ) {
+    this.audit = opts.audit ?? new AuditService(db);
+  }
 
   list(filters: { category?: string; includeInactive?: boolean } = {}): Product[] {
     const where: string[] = [];
@@ -197,36 +206,65 @@ export class ProductsService {
     });
   }
 
-  update(id: number, input: z.input<typeof updateProductSchema>): Product {
+  /** Mudança de preço entra na trilha (preço antes e depois, quem e quando). */
+  update(id: number, input: z.input<typeof updateProductSchema>, actor?: AuthUser): Product {
     const data = updateProductSchema.parse(input);
     const current = this.get(id);
     if (data.name && data.name !== current.name) this.ensureUniqueName(data.name);
-    this.db
-      .prepare(
-        `UPDATE products SET name = ?, description = ?, category = ?, sector = ?, price_cents = ?, active = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
-        data.name ?? current.name,
-        data.description === undefined ? current.description : data.description,
-        data.category ?? current.category,
-        data.sector ?? current.sector,
-        data.priceCents ?? current.priceCents,
-        (data.active ?? current.active) ? 1 : 0,
-        nowIso(),
-        id,
-      );
-    return this.get(id);
+    return transaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE products SET name = ?, description = ?, category = ?, sector = ?, price_cents = ?, active = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          data.name ?? current.name,
+          data.description === undefined ? current.description : data.description,
+          data.category ?? current.category,
+          data.sector ?? current.sector,
+          data.priceCents ?? current.priceCents,
+          (data.active ?? current.active) ? 1 : 0,
+          nowIso(),
+          id,
+        );
+      if (data.priceCents !== undefined && data.priceCents !== current.priceCents) {
+        this.audit.record({
+          userId: actor?.id,
+          action: "produto.preco",
+          entity: "produto",
+          entityId: id,
+          details: { fromCents: current.priceCents, toCents: data.priceCents },
+        });
+      }
+      return this.get(id);
+    });
   }
 
-  /** Substitui a ficha técnica inteira do produto. */
-  setRecipe(id: number, input: z.input<typeof setRecipeSchema>): Product {
+  /**
+   * Substitui a ficha técnica inteira do produto. Entra na trilha com o custo estimado antes e
+   * depois e quantos insumos a ficha tinha/tem.
+   */
+  setRecipe(id: number, input: z.input<typeof setRecipeSchema>, actor?: AuthUser): Product {
     const { recipe } = setRecipeSchema.parse(input);
-    if (this.get(id).kind === "combo") throw new AppError("Combo não tem ficha técnica");
+    const before = this.get(id);
+    if (before.kind === "combo") throw new AppError("Combo não tem ficha técnica");
     return transaction(this.db, () => {
       this.db.prepare("DELETE FROM product_ingredients WHERE product_id = ?").run(id);
       this.writeRecipe(id, recipe);
-      return this.get(id);
+      const after = this.get(id);
+      this.audit.record({
+        userId: actor?.id,
+        action: "produto.receita",
+        entity: "produto",
+        entityId: id,
+        details: {
+          costFromCents: before.costCents,
+          costToCents: after.costCents,
+          itemsFrom: before.recipe.length,
+          itemsTo: after.recipe.length,
+        },
+      });
+      return after;
     });
   }
 

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { IngredientsService } from "./ingredients.service.js";
 import { idParam } from "../../shared/validation.js";
 import { ADMIN, EVERYONE, KITCHEN } from "../../shared/auth.js";
-import { allow } from "../../http/auth.js";
+import { allow, currentUser } from "../../http/auth.js";
 
 export function ingredientsRoutes(service: IngredientsService): Router {
   const r = Router();
@@ -31,7 +31,7 @@ export function ingredientsRoutes(service: IngredientsService): Router {
     res.status(201).json(service.create(req.body));
   });
   r.patch("/:id", allow(ADMIN), (req, res) => {
-    res.json(service.update(idParam.parse(req.params.id), req.body));
+    res.json(service.update(idParam.parse(req.params.id), req.body, currentUser(req)));
   });
   r.put("/:id/units", allow(ADMIN), (req, res) => {
     res.json(service.setUnits(idParam.parse(req.params.id), req.body));

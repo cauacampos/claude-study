@@ -14,8 +14,8 @@ function withProgram() {
     rewardProductId: refrigerante.id,
     rewardValidDays: 30,
   });
-  const ana = s.customers.create({ name: "Ana", phone: "11999990000" });
-  const beto = s.customers.create({ name: "Beto", phone: "11988887777" });
+  const ana = s.customers.create({ name: "Ana", phone: "11999990000", loyaltyConsent: true });
+  const beto = s.customers.create({ name: "Beto", phone: "11988887777", loyaltyConsent: true });
   return { ...ctx, ana, beto };
 }
 

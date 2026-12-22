@@ -9,9 +9,11 @@ import {
 } from "../../shared/errors.js";
 import { nowIso } from "../../shared/dates.js";
 import { BoundedMap, ipKey } from "../../http/rate-limit.js";
+import { AuditService, maskIp } from "../audit/audit.service.js";
 import {
   ROLES,
   type AuthUser,
+  type Role,
   hashPassword,
   hashToken,
   newToken,
@@ -125,6 +127,18 @@ export interface BlockedNetwork {
 
 export const unblockNetworkSchema = z.object({ ip: z.string().trim().min(1).max(64) });
 
+/**
+ * Contas que só o dono cria, edita, troca a senha, desativa ou desbloqueia: dono e gerente.
+ * O gerente cuida de caixa, garçom e cozinha.
+ */
+export const OWNER_MANAGED_ROLES: Role[] = ["dono", "gerente"];
+
+/** Login aberto (token) para a rota de setup/login entregar no corpo e no cookie. */
+export interface Session {
+  token: string;
+  expiresAt: string;
+}
+
 export interface User extends AuthUser {
   active: boolean;
   lastLoginAt: string | null;
@@ -148,6 +162,7 @@ export class UsersService {
   /** hash do deviceToken -> usuário (username) e quando foi emitido. */
   private readonly devices: BoundedMap<{ username: string; issuedAt: number }>;
   private readonly now: () => number;
+  private readonly audit: AuditService;
 
   constructor(
     private readonly db: Database,
@@ -155,9 +170,10 @@ export class UsersService {
      * `now` injetável para os testes não precisarem esperar o bloqueio passar; `maxKeys`
      * (teto dos mapas em memória) menor nos testes para lotar o mapa rápido.
      */
-    opts: { now?: () => number; maxKeys?: number } = {},
+    opts: { now?: () => number; maxKeys?: number; audit?: AuditService } = {},
   ) {
     this.now = opts.now ?? Date.now;
+    this.audit = opts.audit ?? new AuditService(db);
     this.loginFailures = new BoundedMap<FailureEntry>(opts.maxKeys, {
       expired: (v, now) => v.lockedUntil <= now && now - v.firstAt > LOCK_MS,
       locked: (v, now) => v.lockedUntil > now,
@@ -185,41 +201,60 @@ export class UsersService {
    */
   setup(input: z.input<typeof setupSchema>): User {
     if (this.hasAnyUser()) throw new AppError("O sistema já foi configurado; faça login", 409);
-    return this.insert({ ...setupSchema.parse(input), role: "dono" });
+    return transaction(this.db, () => {
+      const user = this.insert({ ...setupSchema.parse(input), role: "dono" });
+      this.audit.record({ userId: user.id, action: "usuario.criar", entity: "usuario", entityId: user.id, details: { role: "dono", setup: true } });
+      return user;
+    });
   }
 
   create(input: z.input<typeof createUserSchema>, actor: AuthUser): User {
     const data = createUserSchema.parse(input);
-    if (data.role === "dono" && actor.role !== "dono") throw new ForbiddenError("Só o dono cria outro dono");
-    return this.insert(data);
+    assertCanManage(actor, data.role);
+    return transaction(this.db, () => {
+      const user = this.insert(data);
+      this.audit.record({ userId: actor.id, action: "usuario.criar", entity: "usuario", entityId: user.id, details: { role: data.role } });
+      return user;
+    });
   }
 
+  /**
+   * Edita nome, perfil, situação ou senha. Conta de dono ou gerente (antes ou depois da
+   * mudança) só o dono altera. Cada mudança entra na trilha de auditoria (sem o nome).
+   */
   update(id: number, input: z.input<typeof updateUserSchema>, actor: AuthUser): User {
     const d = updateUserSchema.parse(input);
     const user = this.get(id);
-    if ((user.role === "dono" || d.role === "dono") && actor.role !== "dono") {
-      throw new ForbiddenError("Só o dono altera usuários do tipo dono");
-    }
+    assertCanManage(actor, user.role);
+    if (d.role) assertCanManage(actor, d.role);
     if (id === actor.id && (d.active === false || (d.role && d.role !== user.role))) {
       throw new AppError("Você não pode desativar nem mudar o perfil do seu próprio usuário");
     }
-    this.db
-      .prepare("UPDATE users SET name = ?, role = ?, active = ?, password_hash = COALESCE(?, password_hash), updated_at = ? WHERE id = ?")
-      .run(
-        d.name ?? user.name,
-        d.role ?? user.role,
-        (d.active ?? user.active) ? 1 : 0,
-        d.password ? hashPassword(d.password) : null,
-        nowIso(),
-        id,
-      );
-    // Desativar ou redefinir a senha derruba os logins abertos e esquece os aparelhos
-    // conhecidos desse usuário (quem sabia a senha antiga não ganha passe livre no limite).
-    if (d.active === false || d.password) {
-      this.db.prepare("DELETE FROM auth_sessions WHERE user_id = ?").run(id);
-      this.forgetDevices(user.username);
-    }
-    return this.get(id);
+    return transaction(this.db, () => {
+      this.db
+        .prepare("UPDATE users SET name = ?, role = ?, active = ?, password_hash = COALESCE(?, password_hash), updated_at = ? WHERE id = ?")
+        .run(
+          d.name ?? user.name,
+          d.role ?? user.role,
+          (d.active ?? user.active) ? 1 : 0,
+          d.password ? hashPassword(d.password) : null,
+          nowIso(),
+          id,
+        );
+      // Desativar ou redefinir a senha derruba os logins abertos e esquece os aparelhos
+      // conhecidos desse usuário (quem sabia a senha antiga não ganha passe livre no limite).
+      if (d.active === false || d.password) {
+        this.db.prepare("DELETE FROM auth_sessions WHERE user_id = ?").run(id);
+        this.forgetDevices(user.username);
+      }
+      const log = (action: Parameters<AuditService["record"]>[0]["action"], details?: Record<string, unknown>) =>
+        this.audit.record({ userId: actor.id, action, entity: "usuario", entityId: id, details });
+      if (d.name !== undefined && d.name !== user.name) log("usuario.editar", { fields: ["name"] });
+      if (d.role && d.role !== user.role) log("usuario.perfil", { from: user.role, to: d.role });
+      if (d.active !== undefined && d.active !== user.active) log(d.active ? "usuario.ativar" : "usuario.desativar");
+      if (d.password) log("usuario.senha");
+      return this.get(id);
+    });
   }
 
   /**
@@ -303,34 +338,49 @@ export class UsersService {
     if (knownDevice) this.deleteFailure(deviceKey!);
     const deviceToken = this.issueDevice(d.username, knownDevice ? deviceHash : null, now);
 
+    const { token, expiresAt } = this.startSession(row.id);
+    return { token, expiresAt, user: this.get(row.id), deviceToken };
+  }
+
+  /**
+   * Abre um login de SESSION_HOURS horas para o usuário (login certo, ou o dono logo depois
+   * do primeiro acesso). Grava só o hash do token e apaga as sessões vencidas.
+   */
+  startSession(userId: number): Session {
     const token = newToken();
     const nowDate = new Date();
     const expiresAt = new Date(nowDate.getTime() + SESSION_HOURS * 3600_000).toISOString();
     transaction(this.db, () => {
       // Faxina: sessões vencidas não servem para nada e não devem ficar guardadas.
-      this.db.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").run(nowDate.toISOString());
+      this.purgeExpiredSessions(nowDate.toISOString());
       this.db
         .prepare("INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
-        .run(hashToken(token), row.id, nowDate.toISOString(), expiresAt);
-      this.db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(nowDate.toISOString(), row.id);
+        .run(hashToken(token), userId, nowDate.toISOString(), expiresAt);
+      this.db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(nowDate.toISOString(), userId);
     });
-    return { token, expiresAt, user: this.get(row.id), deviceToken };
+    return { token, expiresAt };
+  }
+
+  /** Apaga as sessões vencidas (no login e na faxina diária da retenção). Devolve quantas. */
+  purgeExpiredSessions(nowIsoValue: string = nowIso()): number {
+    return Number(this.db.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").run(nowIsoValue).changes);
   }
 
   /**
    * Desbloqueia o login de um usuário (dono/gerente): limpa as falhas e bloqueios por
    * usuário, usuário + IP e usuário + aparelho. O bloqueio de um IP inteiro não é dele e
-   * fica; quem tem aparelho conhecido já passa por cima dele.
-   * TODO (Etapa B): registrar na trilha de auditoria quem desbloqueou e quando.
+   * fica; quem tem aparelho conhecido já passa por cima dele. Conta de dono ou gerente: só
+   * o dono. Entra na trilha de auditoria (quem desbloqueou e quando).
    */
   unlock(id: number, actor: AuthUser): void {
     const user = this.get(id);
-    if (user.role === "dono" && actor.role !== "dono") throw new ForbiddenError("Só o dono altera usuários do tipo dono");
+    assertCanManage(actor, user.role);
     const prefixes = [`u:${user.username}`, `ui:${user.username}|`, `d:${user.username}|`];
     const keys = [...this.loginFailures.entries(), ...this.userFailures.entries()]
       .map(([k]) => k)
       .filter((k) => k === prefixes[0] || prefixes.slice(1).some((p) => k.startsWith(p)));
     for (const k of keys) this.deleteFailure(k);
+    this.audit.record({ userId: actor.id, action: "usuario.desbloquear", entity: "usuario", entityId: id });
   }
 
   /**
@@ -354,8 +404,8 @@ export class UsersService {
    * Libera o login de uma rede (dono/gerente): limpa o bloqueio do IP e os bloqueios de
    * usuário + IP dessa rede. Não mexe nos bloqueios por usuário (de qualquer rede): esses
    * saem pelo desbloqueio do usuário (`unlock`). Mesma regra do `unlock`: o bloqueio usuário +
-   * IP de uma conta de dono só sai se quem libera é dono. Rede sem bloqueio: 404.
-   * TODO (Etapa B): registrar na trilha de auditoria quem liberou e quando.
+   * IP de uma conta de dono ou gerente só sai se quem libera é dono. Rede sem bloqueio: 404.
+   * Entra na trilha de auditoria com o IP mascarado (`maskIp`: IPv4 sem o último número).
    */
   unblockNetwork(input: z.input<typeof unblockNetworkSchema>, actor: AuthUser): void {
     const raw = unblockNetworkSchema.parse(input).ip;
@@ -365,7 +415,11 @@ export class UsersService {
     const owners =
       actor.role === "dono"
         ? new Set<string>()
-        : new Set((this.db.prepare("SELECT username FROM users WHERE role = 'dono'").all() as Row[]).map((r) => r.username));
+        : new Set(
+            (this.db.prepare("SELECT username FROM users WHERE role IN ('dono','gerente')").all() as Row[]).map(
+              (r) => r.username,
+            ),
+          );
     const keys = [...this.loginFailures.entries()]
       .map(([k]) => k)
       .filter(
@@ -374,10 +428,25 @@ export class UsersService {
           (k.startsWith("ui:") && k.endsWith(`|${ip}`) && !owners.has(k.slice(3, k.length - ip.length - 1))),
       );
     for (const k of keys) this.deleteFailure(k);
+    this.audit.record({ userId: actor.id, action: "rede.liberar", entity: "rede", details: { network: maskIp(ip) } });
   }
 
   logout(token: string): void {
     this.db.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").run(hashToken(token));
+  }
+
+  /**
+   * GET /auth/session: o usuário do token, ou null se não há login válido (sem token, token
+   * inválido, vencido ou usuário desativado). Nunca lança 401.
+   */
+  sessionUser(token: string | null): User | null {
+    if (!token) return null;
+    try {
+      return this.get(this.authenticate(token).id);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) return null;
+      throw err;
+    }
   }
 
   /** Descobre o usuário dono do token (usado em toda requisição autenticada). */
@@ -488,4 +557,11 @@ function toUser(r: Row): User {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
+}
+
+/** Conta de dono ou gerente (OWNER_MANAGED_ROLES): só o dono cria, altera ou desbloqueia. */
+function assertCanManage(actor: AuthUser, targetRole: Role): void {
+  if (OWNER_MANAGED_ROLES.includes(targetRole) && actor.role !== "dono") {
+    throw new ForbiddenError("Só o dono cria ou altera contas de dono e gerente");
+  }
 }

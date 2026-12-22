@@ -146,6 +146,7 @@ export function PayablesTab() {
                         {p.referenceMonth && ` · conta fixa de ${monthLabel(p.referenceMonth)}`}
                         {p.purchaseOrderId && ` · compra #${p.purchaseOrderId}`}
                         {p.status === "paga" && p.paidAt && ` · paga ${brDateTime(p.paidAt)}`}
+                        {p.status === "cancelada" && p.cancelReason && ` · cancelada: ${p.cancelReason}`}
                         {p.notes && ` · ${p.notes}`}
                       </small>
                     </div>
@@ -204,23 +205,51 @@ export function PayablesTab() {
         </ConfirmModal>
       )}
       {action?.kind === "cancelar" && (
-        <ConfirmModal
-          title="Cancelar conta a pagar?"
-          confirmLabel="Cancelar conta"
-          danger
-          onClose={() => setAction(null)}
-          onConfirm={async () => {
-            await api(`/payables/${action.p.id}/cancel`, { method: "POST" });
-            await finish(`"${action.p.description}" cancelada.`);
-          }}
-        >
-          <p>
-            {action.p.description} ({money(action.p.amountCents)}) sai da lista de contas a pagar.
-            {action.p.recurringId !== null && " É de uma conta fixa: o mesmo mês não é gerado de novo."}
-          </p>
-        </ConfirmModal>
+        <CancelModal payable={action.p} onClose={() => setAction(null)} onDone={() => finish(`"${action.p.description}" cancelada.`)} />
       )}
     </>
+  );
+}
+
+/** Mesmo limite da API (PAYABLE_CANCEL_REASON_MAX). */
+const CANCEL_REASON_MAX = 200;
+
+/** Cancelar: o motivo é obrigatório e fica guardado com quem cancelou e quando. */
+function CancelModal({ payable: p, onClose, onDone }: { payable: Payable; onClose: () => void; onDone: () => Promise<void> }) {
+  const [reason, setReason] = useState("");
+  const { busy, error, setError, submit } = useSubmit();
+  return (
+    <Modal title="Cancelar conta a pagar?" onClose={onClose}>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!reason.trim()) return setError("Informe o motivo do cancelamento.");
+          void submit(async () => {
+            await api(`/payables/${p.id}/cancel`, { method: "POST", body: { reason: reason.trim() } });
+            await onDone();
+          });
+        }}
+      >
+        <p>
+          {p.description} ({money(p.amountCents)}) sai da lista de contas a pagar. Fica registrado quem cancelou e quando.
+          {p.recurringId !== null && " É de uma conta fixa: o mesmo mês não é gerado de novo."}
+        </p>
+        <label className="field">
+          <span>Motivo</span>
+          <textarea value={reason} rows={3} maxLength={CANCEL_REASON_MAX} onChange={(e) => setReason(e.target.value)} placeholder="ex.: lançada em duplicidade" />
+          <small className="muted">{reason.length}/{CANCEL_REASON_MAX}</small>
+        </label>
+        {error && (
+          <p className="alert" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="btn btn--primary btn--danger" disabled={busy}>
+          {busy ? "Aguarde…" : "Cancelar conta"}
+        </button>
+      </form>
+    </Modal>
   );
 }
 
