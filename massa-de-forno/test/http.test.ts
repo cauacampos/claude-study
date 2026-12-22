@@ -65,3 +65,24 @@ test("API HTTP: compras — cozinha recebe, garçom não acessa, texto para o fo
     api.close();
   }
 });
+
+test("detalhe do pedido: quem lançou e pagamentos (a cozinha não vê pagamentos)", async () => {
+  const api = await startApi();
+  try {
+    const lasanha = api.services.products.create({ name: "Lasanha", category: "massas", priceCents: 5000 });
+    const garcom = await api.as("garcom");
+    const created = await garcom.post("/orders", { type: "balcao", items: [{ productId: lasanha.id }] });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.createdByName, "garcom");
+    const caixa = await api.as("caixa");
+    const total = created.body.totals.totalCents;
+    assert.equal((await caixa.post(`/orders/${created.body.id}/close`, { payments: [{ method: "pix", amountCents: total }] })).status, 200);
+    const detail = await caixa.get(`/orders/${created.body.id}`);
+    assert.deepEqual(detail.body.payments.map((p: { method: string; amountCents: number }) => [p.method, p.amountCents]), [["pix", total]]);
+    assert.ok(detail.body.payments[0].methodName);
+    const kitchen = await (await api.as("cozinha")).get(`/orders/${created.body.id}`);
+    assert.equal(kitchen.body.payments, undefined);
+  } finally {
+    api.close();
+  }
+});

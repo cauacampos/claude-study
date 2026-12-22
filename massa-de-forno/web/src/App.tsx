@@ -7,7 +7,7 @@ import { SetupPage } from "./pages/SetupPage";
 import { UsersPage } from "./pages/UsersPage";
 import { ADMIN, CASHIER, FLOOR, KITCHEN, can, useAuth } from "./auth/AuthContext";
 import type { Role } from "./api/types";
-import { PosPage } from "./pages/pos/PosPage";
+import { OrdersPage } from "./pages/orders/OrdersPage";
 import { CheckoutPage } from "./pages/checkout/CheckoutPage";
 import { CatalogPage } from "./pages/CatalogPage";
 import { TableOrderPage } from "./pages/TableOrderPage";
@@ -50,7 +50,7 @@ export function App() {
           path="pedidos"
           element={
             <RequireRole roles={FLOOR}>
-              <PosPage />
+              <OrdersPage />
             </RequireRole>
           }
         />

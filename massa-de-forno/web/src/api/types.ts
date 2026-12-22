@@ -30,6 +30,26 @@ export interface OrderItem {
   totalCents: number;
   notes: string | null;
   children: OrderItem[];
+  sector?: string;
+  cancelReason?: string | null;
+  times?: ItemTimes;
+}
+
+/** Horários de cada etapa de um item na cozinha. */
+export interface ItemTimes {
+  createdAt: string;
+  sentAt: string | null;
+  startedAt: string | null;
+  readyAt: string | null;
+  deliveredAt: string | null;
+  canceledAt: string | null;
+}
+
+/** Pagamento de um pedido de balcão/delivery (só no detalhe, GET /orders/:id). */
+export interface OrderPayment {
+  method: string;
+  methodName: string;
+  amountCents: number;
 }
 
 export interface OrderTotals {
@@ -56,6 +76,11 @@ export interface Order {
   items: OrderItem[];
   totals: OrderTotals;
   createdAt: string;
+  closedAt?: string | null;
+  cancelReason?: string | null;
+  /** Quem lançou (equipe); null nos pedidos feitos pelo QR. */
+  createdByName?: string | null;
+  payments?: OrderPayment[];
 }
 
 /** Parte da conta: uma comanda individual ou o "geral" (pedidos sem comanda). */

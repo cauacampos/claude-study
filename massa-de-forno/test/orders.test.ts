@@ -103,3 +103,23 @@ test("cancelar pedido não devolve insumos já usados", () => {
   assert.equal(s.ingredients.get(massa.id).stockQuantity, 9.8);
   assert.throws(() => s.orders.advance(o.id), /cancelado/);
 });
+
+test("filtro por dia usa o fuso do restaurante (22h30 em São Paulo ainda é o mesmo dia)", () => {
+  const { s, db, lasanha } = setup();
+  const o = s.orders.create({ type: "balcao", items: [{ productId: lasanha.id }] });
+  // 01:30 UTC de 03/06 = 22:30 de 02/06 em São Paulo (APP_TIMEZONE padrão)
+  db.prepare("UPDATE orders SET created_at = ? WHERE id = ?").run("2025-06-03T01:30:00.000Z", o.id);
+  assert.deepEqual(s.orders.list({ date: "2025-06-02" }).map((x) => x.id), [o.id]);
+  assert.equal(s.orders.list({ date: "2025-06-03" }).length, 0);
+});
+
+test("filtro closedDate: pelo dia em que foi pago, no fuso do restaurante", () => {
+  const { s, db, lasanha } = setup();
+  const o = s.orders.create({ type: "balcao", items: [{ productId: lasanha.id }] });
+  s.orders.close(o.id, { payments: [{ method: "pix", amountCents: 5000 }] });
+  // aberto 02/06 23h, pago 03/06 00h30 (São Paulo)
+  db.prepare("UPDATE orders SET created_at = ?, closed_at = ? WHERE id = ?").run("2025-06-03T02:00:00.000Z", "2025-06-03T03:30:00.000Z", o.id);
+  assert.deepEqual(s.orders.list({ closedDate: "2025-06-03" }).map((x) => x.id), [o.id]);
+  assert.equal(s.orders.list({ closedDate: "2025-06-02" }).length, 0);
+  assert.equal(s.orders.list({ date: "2025-06-02" }).length, 1);
+});

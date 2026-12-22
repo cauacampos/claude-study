@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { type Database, transaction } from "../../db/connection.js";
 import { AppError, ConflictError, NotFoundError } from "../../shared/errors.js";
-import { formatLocalDateTime, localParts, minutesBetween, nowIso, today } from "../../shared/dates.js";
+import { addDays, formatLocalDateTime, localParts, minutesBetween, nowIso, today } from "../../shared/dates.js";
 import { cents, dateOnly } from "../../shared/validation.js";
 import type { IngredientsService } from "../ingredients/ingredients.service.js";
 import type { AuditService } from "../audit/audit.service.js";
@@ -216,7 +216,8 @@ export const orderFiltersSchema = z.object({
   status: z.enum([...ORDER_STATUSES, "ativos"]).optional(), // "ativos" = não fechados/cancelados
   type: z.enum(ORDER_TYPES).optional(),
   billId: z.coerce.number().int().positive().optional(), // pedidos de uma conta de mesa
-  date: dateOnly.optional(), // dia de criação (YYYY-MM-DD, UTC)
+  date: dateOnly.optional(), // dia de criação (YYYY-MM-DD, no fuso do restaurante)
+  closedDate: dateOnly.optional(), // dia em que foi pago/cancelado (fuso do restaurante)
 });
 
 export const kitchenFiltersSchema = z.object({
@@ -289,6 +290,8 @@ export interface Order {
   /** "cliente" = feito pelo QR code da mesa (espera o garçom confirmar); "equipe" = lançado pela equipe. */
   source: "equipe" | "cliente";
   createdBy: number | null;
+  /** Nome de quem lançou (da equipe; null nos pedidos do QR). */
+  createdByName: string | null;
   /** Itens de primeiro nível; combos trazem as escolhas em `children`. */
   items: OrderItem[];
   totals: OrderTotals;
@@ -352,6 +355,20 @@ export class OrdersService {
    * não do telefone nem do endereço de entrega (minimização, LGPD). As rotas chamam isto
    * antes de responder.
    */
+  /**
+   * Pagamentos de um pedido de balcão/delivery (forma e valor, sem dado de cliente). Pedido
+   * de mesa é pago na conta da mesa: lista vazia.
+   */
+  payments(orderId: number): { method: string; methodName: string; amountCents: number }[] {
+    return this.db
+      .prepare(
+        `SELECT r.payment_method AS method, pm.name AS methodName, r.amount_cents AS amountCents
+         FROM receivables r JOIN payment_methods pm ON pm.code = r.payment_method
+         WHERE r.order_id = ? AND r.status <> 'cancelada' ORDER BY r.id`,
+      )
+      .all(orderId) as { method: string; methodName: string; amountCents: number }[];
+  }
+
   viewFor(role: Role, order: Order): Order {
     if (role !== "cozinha") return order;
     return { ...order, customerId: null, customerPhone: null, deliveryAddress: null };
@@ -391,14 +408,21 @@ export class OrdersService {
       params.push(f.billId);
     }
     if (f.date) {
-      where.push("substr(created_at, 1, 10) = ?");
-      params.push(f.date);
+      // Corte grosso em UTC (um dia de folga de cada lado); o dia local é conferido abaixo.
+      where.push("created_at >= ? AND created_at < ?");
+      params.push(`${addDays(f.date, -1)}T00:00:00`, `${addDays(f.date, 2)}T00:00:00`);
+    }
+    if (f.closedDate) {
+      where.push("closed_at >= ? AND closed_at < ?");
+      params.push(`${addDays(f.closedDate, -1)}T00:00:00`, `${addDays(f.closedDate, 2)}T00:00:00`);
     }
     const rows = this.db
       .prepare(`SELECT * FROM orders ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id DESC`)
       .all(...params) as Row[];
     const day = today();
-    const visible = cut ? rows.filter((r) => isCurrentOrder(r, day)) : rows;
+    let visible = cut ? rows.filter((r) => isCurrentOrder(r, day)) : rows;
+    if (f.date) visible = visible.filter((r) => localParts(r.created_at).date === f.date);
+    if (f.closedDate) visible = visible.filter((r) => r.closed_at && localParts(r.closed_at).date === f.closedDate);
     return visible.map((r) => this.toOrder(r));
   }
 
@@ -1248,6 +1272,9 @@ export class OrdersService {
       cancelReason: r.cancel_reason,
       source: r.source,
       createdBy: r.created_by,
+      createdByName: r.created_by
+        ? ((this.db.prepare("SELECT name FROM users WHERE id = ?").get(r.created_by) as { name: string } | undefined)?.name ?? null)
+        : null,
       items,
       totals,
       createdAt: r.created_at,

@@ -39,11 +39,14 @@ export function CheckoutPage() {
   const { user } = useAuth();
   const { data, error, refresh } = usePolling(load, 15_000);
   const now = useNow(30_000);
-  // Vindo da tela de Mesas ("Receber"): /caixa?conta=<id> já abre a conta.
+  // Vindo da tela de Mesas ("Receber"): /caixa?conta=<id> já abre a conta;
+  // vindo de Pedidos > Acompanhar ("Cobrar no caixa"): /caixa?pedido=<id> abre o pedido.
   const [params] = useSearchParams();
   const [selected, setSelected] = useState<Selected>(() => {
     const conta = Number(params.get("conta"));
-    return Number.isInteger(conta) && conta > 0 ? { kind: "bill", id: conta } : null;
+    if (Number.isInteger(conta) && conta > 0) return { kind: "bill", id: conta };
+    const pedido = Number(params.get("pedido"));
+    return Number.isInteger(pedido) && pedido > 0 ? { kind: "order", id: pedido } : null;
   });
   const [done, setDone] = useState<string | null>(null);
 

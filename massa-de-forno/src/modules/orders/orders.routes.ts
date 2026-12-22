@@ -30,7 +30,9 @@ export function ordersRoutes(service: OrdersService): Router {
   // Garçom, caixa e cozinha: só pedido ativo, de hoje ou de conta de mesa do dia (senão 404).
   r.get("/:id", allow(EVERYONE), (req, res) => {
     const role = currentUser(req).role;
-    res.json(service.viewFor(role, service.get(idParam.parse(req.params.id), role)));
+    const order = service.viewFor(role, service.get(idParam.parse(req.params.id), role));
+    // Pagamentos (forma e valor) para quem atende/cobra; a cozinha não precisa.
+    res.json(role === "cozinha" ? order : { ...order, payments: service.payments(order.id) });
   });
   // Garçom/caixa: customerId de cliente inativo dá 404 (ver CustomersService.get).
   r.post("/", allow(FLOOR), (req, res) => {

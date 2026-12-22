@@ -234,7 +234,26 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   `localStorage` só o `deviceToken` (aparelho conhecido), que sozinho não dá acesso. Quem não
   tem conta pede ao dono ou gerente (não existe auto-cadastro de funcionário). Link
   **Privacidade e seus dados** no rodapé.
-- **Pedidos / PDV** (`/pedidos`, salão, caixa e gestão — a cozinha não vê):
+- **Pedidos** (`/pedidos`, salão, caixa e gestão — a cozinha não vê) tem duas abas:
+  **Novo pedido** (o PDV, abaixo) e **Acompanhar** (`/pedidos?aba=acompanhar`):
+  - resumo no topo: **na cozinha**, **prontos para entregar** e **aguardando pagamento**
+    (entregues ainda não pagos; na mesa, até pagar a conta); tocar num deles filtra a lista;
+  - filtros: **Em andamento**, **Prontos** e **Aguardando pagamento** (de qualquer dia),
+    **Pagos** e **Cancelados** (pelo dia em que foram pagos/cancelados) e **Todos do dia**
+    (abertos no dia); tipo (mesa, balcão, delivery); busca por número,
+    cliente, mesa ou prato. Só a gestão escolhe o **dia** (os outros perfis veem hoje, regra
+    da API); atualiza sozinho a cada 15 s;
+  - cada linha: código, cliente ou mesa, número, hora, há quanto tempo, quem lançou (ou "pelo
+    QR"), a cozinha ("2 de 3 prontos · 1 não enviado à cozinha"), situação e total;
+  - tocar abre o **detalhe**: telefone e endereço (delivery), observação, cada item com a
+    etapa e os horários (enviado, começou, pronto, entregue), escolhas do combo, motivo de
+    cancelamento, valores e os pagamentos (balcão/delivery; na mesa, "pago na conta");
+  - ações conforme o perfil: **Marcar prontos como entregues**; **Cobrar no caixa**
+    (balcão/delivery, abre `/caixa?pedido=<id>`) ou **Conta da mesa** (caixa e gestão);
+    **Lançar mais para a mesa** (vai ao PDV com a mesa); **Reimprimir comanda** (texto puro
+    numa janela de impressão); **Cancelar item** e **Cancelar pedido** só dono/gerente, com
+    motivo obrigatório.
+- **Novo pedido / PDV**:
   - no topo, quando houver, **Pedidos dos clientes (QR code)**: mesa, nome, itens e total de
     cada pedido feito pelo QR que espera o garçom. **Enviar para a cozinha** (aí o estoque
     baixa) ou **Recusar** com um motivo (atalhos: pedido repetido, ninguém na mesa, item em
@@ -718,7 +737,10 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   `/kitchen/queue`, que não muda.
 - **Quem não é gestão** (garçom, caixa e cozinha) só recebe pedidos **ativos, criados hoje ou
   fechados hoje** (fuso do restaurante; o balcão das 23h pago à 0h30 continua visível), não o histórico com nomes, telefones e endereços de clientes:
-  - `GET /orders`: os outros filtros (`status`, `type`, `date`) valem por cima disso. Exceção:
+  - `GET /orders`: os outros filtros (`status`, `type`, `date`) valem por cima disso. O
+    `date` é o dia **no fuso do restaurante** (o pedido das 22h30 em São Paulo é daquele dia,
+    mesmo que em UTC já seja o seguinte). `closedDate` filtra pelo dia em que o pedido foi
+    pago ou cancelado (mesma regra de fuso). Exceção:
     `?billId=` de uma conta de mesa **aberta ou aberta hoje** traz todos os pedidos dela, mesmo
     os de outro dia (conta que começou ontem ou absorveu a de outra mesa).
   - `GET /orders/:id` e **toda ação por id** (`/advance`, `/items/:itemId/advance`, `/send`,
@@ -1080,7 +1102,7 @@ Simplificações a saber:
 | POST | `/privacy/retention/run` | rodar a retenção agora (dono/gerente); `{ force: true }` passa pela trava (só o dono) |
 | PUT | `/settings/privacy-contact` | contato do aviso de privacidade (dono/gerente) |
 | GET/POST | `/orders` | listar (`?status=ativos&type=delivery&date=2026-12-21`; fora da gestão, só ativos ou de hoje) / abrir pedido |
-| GET/PATCH | `/orders/:id` | ver (fora da gestão, só ativo, de hoje ou de conta de mesa do dia) / editar dados (cliente; desconto e taxa só em balcão/delivery) |
+| GET/PATCH | `/orders/:id` | ver, com `createdByName` e `payments` (forma e valor; a cozinha não recebe) (fora da gestão, só ativo, de hoje ou de conta de mesa do dia) / editar dados (cliente; desconto e taxa só em balcão/delivery) |
 | POST | `/orders/:id/items` | adicionar item (combo: com `choices`) |
 | DELETE | `/orders/:id/items/:itemId` | remover item pendente |
 | POST | `/orders/:id/items/:itemId/cancel` | cancelar item já enviado (dono/gerente) |
