@@ -896,6 +896,9 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   (caixa: 403), só conta pendente, com motivo obrigatório (até 200 caracteres). Guarda
   `canceledBy`, `canceledAt` e `cancelReason` e entra na trilha (`recebivel.cancelar`) com o
   valor e a forma de pagamento (sem o nome do cliente nem o motivo digitado).
+- **Quem vê**: caixa, gerente e dono veem a lista inteira de contas a receber, de qualquer
+  data, com o nome do cliente. É uma **decisão do dono** (o caixa precisa achar o fiado de
+  quem vem pagar); diferente de pedidos e contas de mesa, aqui não há o corte "só de hoje".
 
 ### Contas a pagar
 - Categorias: fornecedor, aluguel, energia, água, gás, salário, imposto, manutenção, outros.
