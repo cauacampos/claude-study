@@ -44,10 +44,14 @@ export function Columns({
 }) {
   const max = Math.max(0, ...cols.map((c) => c.value));
   return (
-    <div className="columns" aria-label={label}>
+    <div className="columns" role="group" aria-label={label}>
       {cols.map((c) => (
-        <div key={c.key} className="columns__col" title={c.hint} aria-label={c.hint}>
-          {c.value > 0 && <span className="columns__value">{c.short}</span>}
+        <div key={c.key} className="columns__col" title={c.hint} role="img" aria-label={c.hint}>
+          {c.value > 0 && (
+            <span className="columns__value" aria-hidden>
+              {c.short}
+            </span>
+          )}
           <span className="columns__bar" style={{ height: max ? `${Math.max(c.value > 0 ? 3 : 0, (c.value / max) * 85)}%` : 0 }} />
           <span className="columns__label">{c.label}</span>
         </div>
