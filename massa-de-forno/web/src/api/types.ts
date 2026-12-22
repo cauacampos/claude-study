@@ -328,8 +328,12 @@ export interface Summary {
 export interface ProductRanking {
   productId: number;
   productName: string;
+  category: string;
   quantity: number;
   revenueCents: number;
+  /** % do faturamento de produtos e o acumulado (base da curva ABC). */
+  sharePercent: number;
+  cumulativePercent: number;
   abcClass: "A" | "B" | "C";
 }
 

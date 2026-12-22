@@ -3910,3 +3910,336 @@ button {
     display: none;
   }
 }
+
+
+/* ---------- Relatórios ---------- */
+.report-period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin-bottom: 16px;
+}
+
+.report-period > .chips-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.report-period__dates {
+  display: flex;
+  gap: 12px;
+}
+
+.report-period__dates .field,
+.report-period--form > .field {
+  margin: 0;
+}
+
+.report-period--form > .field {
+  width: 220px;
+}
+
+.report-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.report-grid--wide {
+  grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+}
+
+.report-card {
+  padding: 20px;
+  min-width: 0;
+  margin-bottom: 16px;
+}
+
+.report-grid > .report-card {
+  margin-bottom: 0;
+}
+
+.report-card h2 {
+  font-size: 1.0625rem;
+  margin: 0 0 12px;
+}
+
+.report-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.report-card__head h2 {
+  margin: 0;
+}
+
+/* Barras horizontais: rótulo | trilho | valor (o valor sempre escrito). */
+.bar-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.bar-list li {
+  display: grid;
+  grid-template-columns: minmax(90px, 32%) 1fr auto;
+  gap: 12px;
+  align-items: center;
+  font-size: 0.9375rem;
+}
+
+.bar-list__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-list__track {
+  height: 10px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.bar-list__fill {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--primary);
+}
+
+.bar-list__fill--danger {
+  background: var(--red);
+}
+
+.bar-list__value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+}
+
+/* Colunas (vendas por hora). */
+.columns {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 180px;
+  padding-top: 8px;
+}
+
+.columns__col {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+}
+
+.columns__bar {
+  width: 100%;
+  max-width: 28px;
+  border-radius: 4px 4px 0 0;
+  background: var(--primary);
+}
+
+.columns__col:hover .columns__bar {
+  background: var(--orange);
+}
+
+.columns__label {
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  margin: 0 -4px;
+}
+
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.report-table th,
+.report-table td {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.report-table th {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.report-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.chip--abc-A {
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--text);
+}
+
+.chip--abc-B {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.chip--abc-C {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+/* DRE */
+.dre {
+  margin: 0 0 12px;
+}
+
+.dre__line {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.dre__line dt {
+  margin: 0;
+}
+
+.dre__line dd {
+  margin: 0;
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.dre__line dd small {
+  min-width: 56px;
+  text-align: right;
+}
+
+.dre__line--sub dt {
+  padding-left: 16px;
+  color: var(--text-muted);
+}
+
+.dre__line--total {
+  font-weight: 700;
+  border-bottom-color: var(--text-muted);
+}
+
+/* Fluxo de caixa */
+.cash-flow__bar-col {
+  width: 30%;
+  min-width: 80px;
+}
+
+.cash-flow__bar {
+  display: block;
+  height: 8px;
+  min-width: 2px;
+  border-radius: 0 4px 4px 0;
+  background: var(--green);
+}
+
+.cash-flow__bar--neg {
+  background: var(--red);
+}
+
+.bar-list__label small {
+  display: block;
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.columns__value {
+  font-size: 0.625rem;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-details {
+  margin: 8px 0;
+  font-size: 0.875rem;
+}
+
+.report-details summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-weight: 600;
+  padding: 4px 0;
+}
+
+@media (max-width: 900px) {
+  .report-grid--wide {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .report-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-card {
+    padding: 14px;
+  }
+
+  .report-period--form > .field {
+    width: 100%;
+  }
+
+  .bar-list li {
+    grid-template-columns: minmax(70px, 34%) 1fr auto;
+    gap: 8px;
+    font-size: 0.875rem;
+  }
+
+  .columns {
+    height: 140px;
+  }
+
+  .columns__label {
+    font-size: 0.625rem;
+  }
+
+  /* Sem espaço para o valor em cima de cada coluna: os números ficam em "Ver valores por hora". */
+  .columns__value {
+    display: none;
+  }
+
+  .cash-flow__bar-col {
+    display: none;
+  }
+
+  .dre__line dd small {
+    min-width: 44px;
+  }
+}

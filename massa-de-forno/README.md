@@ -167,6 +167,25 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     suprimentos, sangrias, o dinheiro esperado na gaveta e cada sangria/suprimento/recebimento;
   - **Formas de pagamento**: taxa, prazo (D+N, na hora ou data informada), se entra na gaveta
     e se exige cliente. Dono e gerente cadastram (o código não muda depois), editam e desativam.
+- **Relatórios** (`/relatorios`, só dono e gerente), em abas. As quatro primeiras usam o
+  período escolhido no topo (hoje, ontem, 7 ou 30 dias, este mês, mês passado ou datas à
+  escolha; o "hoje" é o dia no fuso do restaurante — `VITE_APP_TIMEZONE` no build da tela, padrão
+  `America/Sao_Paulo`, igual ao `APP_TIMEZONE` da API; no máximo um ano):
+  - **Vendas**: faturamento (com líquido e taxas), número de vendas, ticket médio e contas
+    vencidas; barras por canal e por forma de pagamento; vendas por hora (o pico) e média por
+    dia da semana; estoque abaixo do mínimo;
+  - **Produtos e CMV**: CMV real em R$ e % (verde até 35%, amarelo até 40%, vermelho acima),
+    margem bruta, curva ABC (quantidade, faturamento, % e acumulado; lista quem não vendeu) e
+    o custo por insumo;
+  - **Equipe e cozinha**: por atendente (vendas, faturamento, ticket, 10% gerados, itens) e
+    tempo de preparo por setor (fila, preparo, total e o pior) e os pratos mais demorados;
+  - **Perdas**: total perdido ao custo, separado em saídas registradas, lotes descartados e
+    diferença de inventário, por insumo e por motivo;
+  - **DRE do mês**: escolhe o mês; faturamento − taxas − CMV − perdas = lucro bruto − despesas
+    por categoria = resultado, cada linha com o % do faturamento;
+  - **Fluxo de caixa**: informa-se o saldo de hoje (fica guardado na aba) e o horizonte (7 a
+    90 dias); mostra o que entra e sai, o dia mais apertado (avisa se o saldo fica negativo) e
+    a tabela dia a dia com o saldo (só dias com movimento ou todos).
 - **Primeiro acesso** (`/primeiro-acesso`): com o banco sem nenhum usuário, o login manda
   para cá para criar a conta do **dono** (nome, usuário, senha e confirmação); depois entra
   direto. Com o sistema já configurado, a tela só avisa e leva ao login.
