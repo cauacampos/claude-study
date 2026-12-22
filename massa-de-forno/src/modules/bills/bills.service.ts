@@ -428,20 +428,21 @@ export class BillsService {
       if (prev) {
         targetId = prev.id;
         // Comanda que volta já paga com outra taxa de serviço mudaria o valor do que foi pago.
-        const fees = this.db.prepare("SELECT id, service_fee_percent AS fee FROM table_bills WHERE id IN (?, ?)").all(id, targetId) as {
-          id: number;
-          fee: number;
-        }[];
+        // Pagamento de comanda que volta, feito com taxa de serviço diferente da conta dela
+        // (o pago foi calculado com a taxa da conta onde foi feito).
         const paidTabBack = this.db
           .prepare(
-            `SELECT 1 FROM receivables r JOIN bill_tabs t ON t.id = r.tab_id
+            `SELECT 1 FROM receivables r
+               JOIN bill_tabs t ON t.id = r.tab_id
+               JOIN table_bills pb ON pb.id = COALESCE(r.origin_bill_id, r.bill_id)
               WHERE r.bill_id = ? AND r.status <> 'cancelada' AND t.bill_id = ? AND t.origin_bill_id = ?
-                AND r.origin_bill_id IS NULL LIMIT 1`, // só o pago depois de juntar (antes foi com a taxa dela)
+                AND pb.service_fee_percent <> (SELECT service_fee_percent FROM table_bills WHERE id = ?)
+              LIMIT 1`,
           )
-          .get(id, id, targetId);
-        if (paidTabBack && fees[0]?.fee !== fees[1]?.fee) {
+          .get(id, id, targetId, targetId);
+        if (paidTabBack) {
           throw new ConflictError(
-            "Não dá para separar: uma comanda desta mesa já foi paga e as duas contas têm taxa de serviço diferente. " +
+            "Não dá para separar: uma comanda desta mesa já foi paga com outra taxa de serviço. " +
               "Iguale a taxa de serviço das contas antes de separar.",
           );
         }
@@ -518,7 +519,7 @@ export class BillsService {
         const t = this.get(check).totals;
         if (t.totalCents < t.paidCents) {
           throw new ConflictError(
-            t.paidCents === 0
+            t.totalCents < 0
               ? `Não dá para separar: o desconto da conta #${check} ficaria maior que o que sobra nela. Ajuste o desconto antes de separar.`
               : `Não dá para separar: a conta #${check} ficaria com R$ ${(t.paidCents / 100).toFixed(2).replace(".", ",")} pagos ` +
                   `e total de R$ ${(t.totalCents / 100).toFixed(2).replace(".", ",")}. Cancele o pagamento no financeiro ou feche a conta juntada antes de separar.`,

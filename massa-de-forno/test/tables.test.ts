@@ -277,6 +277,6 @@ test("separar mesa: comanda já paga com taxa de serviço diferente é recusada"
   s.bills.joinTable(a.billId!, { tableId: mesa2.id });
   const part = s.bills.get(a.billId!).parts.find((p) => p.tabId === fulano)!;
   s.bills.pay(a.billId!, { tabId: fulano, payments: [{ method: "pix", amountCents: part.totalCents }] });
-  assert.throws(() => s.bills.detachTable(a.billId!, mesa2.id), /taxa de serviço diferente/);
+  assert.throws(() => s.bills.detachTable(a.billId!, mesa2.id), /outra taxa de serviço/);
   assert.equal(s.bills.get(bill2.id).status, "unida");
 });
