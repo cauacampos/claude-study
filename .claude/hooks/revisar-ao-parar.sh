@@ -65,4 +65,13 @@ reason="Há mudanças de código ainda não revisadas (desde ${base:0:7} até a 
 ${files}
 Rode agora o subagente \"revisor\" (Agent com subagent_type \"revisor\"; se ele ainda não estiver disponível nesta sessão, use um general-purpose com as instruções de .claude/agents/revisor.md), passando o escopo: git diff ${base:0:7}. Corrija os problemas importantes que ele apontar e, só então, termine a resposta contando ao usuário o que o revisor achou."
 
+# Mudou algo sensível (login, perfis, rotas públicas, dados pessoais/financeiros)? Pede também o agente de segurança.
+sensitive="$(grep -E '(src/http/|/users/|/customers/|/public/|/loyalty/|/suppliers/|/cash/|/receivables/|/payables/|db/schema\.ts|app\.ts|auth/|api/client\.ts|TableOrderPage|CatalogPage)' <<<"$changed" | head -n 10 || true)"
+if [[ -n "$sensitive" ]]; then
+  reason="${reason}
+Entre elas há arquivos sensíveis (login, permissões, rotas públicas ou dados pessoais/financeiros):
+$(sed 's/^/  - /' <<<"$sensitive")
+Rode também o subagente \"seguranca\" em modo auditoria com o mesmo escopo (ou um general-purpose com as instruções de .claude/agents/seguranca.md) e trate os itens críticos e altos."
+fi
+
 jq -n --arg r "$reason" '{decision: "block", reason: $r}'

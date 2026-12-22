@@ -42,3 +42,13 @@ API de gestão de restaurante — Node 22 + TypeScript (tsx), Express 5, Zod, `n
   tema claro e escuro por variáveis CSS em `src/styles/global.css`;
   sempre responsivo (celular, tablet, desktop). Sem fotos de pratos por enquanto. Permissões
   da tela espelham os grupos da API (`src/auth/AuthContext.tsx`).
+
+## Segurança, integridade e LGPD
+- Agente `seguranca` (`.claude/agents/seguranca.md`): audita (só lê) ou implementa medidas
+  aprovadas. Chame-o quando uma mudança mexer em login, perfis/permissões, rotas `/public`,
+  dados pessoais (clientes, funcionários, fornecedores) ou financeiros; o hook de parada lembra.
+- Cliente do catálogo e do QR da mesa **nunca** precisa de conta nem de cadastro; proteção
+  para eles é do lado do servidor (código da mesa, limites, retorno sem dado interno).
+- Dados pessoais: só o necessário para a finalidade; marketing/fidelidade com consentimento
+  registrado; atender acesso/correção/eliminação anonimizando (vendas e contas ficam).
+- Nada de segredo, banco ou dado pessoal real no repositório; nada de dado pessoal em logs.
