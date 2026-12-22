@@ -435,7 +435,8 @@ export class BillsService {
         const paidTabBack = this.db
           .prepare(
             `SELECT 1 FROM receivables r JOIN bill_tabs t ON t.id = r.tab_id
-              WHERE r.bill_id = ? AND r.status <> 'cancelada' AND t.bill_id = ? AND t.origin_bill_id = ? LIMIT 1`,
+              WHERE r.bill_id = ? AND r.status <> 'cancelada' AND t.bill_id = ? AND t.origin_bill_id = ?
+                AND r.origin_bill_id IS NULL LIMIT 1`, // só o pago depois de juntar (antes foi com a taxa dela)
           )
           .get(id, id, targetId);
         if (paidTabBack && fees[0]?.fee !== fees[1]?.fee) {
@@ -517,8 +518,10 @@ export class BillsService {
         const t = this.get(check).totals;
         if (t.totalCents < t.paidCents) {
           throw new ConflictError(
-            "Não dá para separar: já foi pago na conta juntada mais do que ficaria nela. " +
-              "Cancele o pagamento no financeiro ou feche a conta juntada antes de separar.",
+            t.paidCents === 0
+              ? `Não dá para separar: o desconto da conta #${check} ficaria maior que o que sobra nela. Ajuste o desconto antes de separar.`
+              : `Não dá para separar: a conta #${check} ficaria com R$ ${(t.paidCents / 100).toFixed(2).replace(".", ",")} pagos ` +
+                  `e total de R$ ${(t.totalCents / 100).toFixed(2).replace(".", ",")}. Cancele o pagamento no financeiro ou feche a conta juntada antes de separar.`,
           );
         }
       }
