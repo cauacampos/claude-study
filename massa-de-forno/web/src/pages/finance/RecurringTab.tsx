@@ -9,14 +9,14 @@ import { CATEGORY_LABEL, currentMonth, monthLabel } from "./finance";
 import { Feedback, SummaryCards, useSubmit } from "./ui";
 
 async function load() {
-  const [recurring, suppliers, monthPayables] = await Promise.all([
+  const [recurring, suppliers, allPayables] = await Promise.all([
     api<RecurringPayable[]>("/recurring-payables", { query: { includeInactive: true } }),
     api<Supplier[]>("/suppliers"),
     // Todas as contas: o vencimento pode ter sido editado para fora do mês, então a conta
     // do mês é achada pelo mês de referência, não pela data.
     api<Payable[]>("/payables"),
   ]);
-  return { recurring, suppliers, monthPayables };
+  return { recurring, suppliers, allPayables };
 }
 
 /** Contas fixas (aluguel, energia, folha...): modelos que geram as contas a pagar de cada mês. */
@@ -30,7 +30,7 @@ export function RecurringTab() {
   const now = currentMonth();
   const inMonth = (r: RecurringPayable, ym: string) => r.active && r.startMonth <= ym && (!r.endMonth || r.endMonth >= ym);
   const thisMonth = active.filter((r) => inMonth(r, now));
-  const generated = new Set(data?.monthPayables.filter((p) => p.referenceMonth === now).map((p) => p.recurringId));
+  const generated = new Set(data?.allPayables.filter((p) => p.referenceMonth === now).map((p) => p.recurringId));
   const notGenerated = thisMonth.filter((r) => !generated.has(r.id));
 
   const finish = async (message: string) => {
