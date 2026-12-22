@@ -57,8 +57,6 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
   const [people, setPeople] = useState(2);
   /** Partes da divisão já recebidas: as próximas são calculadas só entre quem falta. */
   const [sharesPaid, setSharesPaid] = useState(0);
-  /** Valor da parte lançada por "Cobrar uma parte" (para contar quando for paga). */
-  const [shareCents, setShareCents] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
@@ -71,7 +69,6 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
     if (tabId === null || part) return;
     setTabId(null);
     setLines([]);
-    setShareCents(null);
     if (!paidTabHere.current) setError("Essa comanda já não tem saldo. Voltamos para a conta toda; lance de novo.");
     paidTabHere.current = false;
   }, [tabId, part]);
@@ -146,8 +143,9 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
         label: `Receber ${money(sum)} (parcial)`,
         run: async () => {
           await api(`/bills/${b.id}/pay`, { method: "POST", body: { payments } });
-          if (shareCents !== null && sum === shareCents) setSharesPaid((n) => n + 1);
-          setShareCents(null);
+          // Cada linha com a parte de uma pessoa (sem valor mudado) conta como uma pessoa que pagou.
+          const paidShares = lines.filter((l) => l.shareCents !== undefined && lineCents(l) === l.shareCents).length;
+          if (paidShares) setSharesPaid((n) => n + paidShares);
           setLines([]);
           await onChanged();
         },
@@ -305,7 +303,7 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
           <section className="pos-section">
             <h3>O que pagar</h3>
             <div className="chips-scroll" role="radiogroup" aria-label="O que pagar">
-              <button type="button" role="radio" aria-checked={whole} className="cat-tab" onClick={() => { setTabId(null); setLines([]); setShareCents(null); }}>
+              <button type="button" role="radio" aria-checked={whole} className="cat-tab" onClick={() => { setTabId(null); setLines([]); }}>
                 Conta toda <span className="tab__count">{money(bill.totals.remainingCents)}</span>
               </button>
               {openParts.map((p) => (
@@ -318,7 +316,6 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
                   onClick={() => {
                     setTabId(p.tabId);
                     setLines([]);
-                    setShareCents(null);
                   }}
                 >
                   {p.label} <span className="tab__count">{money(p.remainingCents)}</span>
@@ -393,41 +390,6 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
           </dl>
         </section>
 
-        {bill && whole && due > 0 && (
-          <section className="pos-section checkout__split">
-            <h3>Dividir igualmente</h3>
-            <div className="checkout__split-row">
-              <Stepper
-                value={people}
-                label="pessoas"
-                min={Math.max(2, sharesPaid + 1)}
-                canAdd={people < 20}
-                onChange={(n) => setPeople(Math.min(20, Math.max(2, sharesPaid + 1, n)))}
-              />
-              <span>
-                {people} pessoas
-                {sharesPaid > 0 && ` (${sharesPaid} já ${sharesPaid === 1 ? "pagou" : "pagaram"})`} ·{" "}
-                <strong>{money(shares[0])}</strong> {peopleLeft === 1 ? "para quem falta" : "cada"}
-                {shares[0] !== shares[peopleLeft - 1] && (
-                  <small className="muted"> (algumas {money(shares[peopleLeft - 1])})</small>
-                )}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn btn--small"
-              disabled={busy}
-              onClick={() => {
-                const m = methods.find((x) => x.code === lines[0]?.method) ?? methods[0];
-                setShareCents(shares[0]);
-                if (m) setLines([{ id: nextLineId++, method: m.code, amount: centsToInput(shares[0]), received: "", dueDate: isoDate(new Date()) }]);
-              }}
-            >
-              Cobrar uma parte ({money(shares[0])})
-            </button>
-          </section>
-        )}
-
         <section className="pos-section">
           <h3>Pagamento</h3>
           <div className="checkout__methods">
@@ -455,7 +417,6 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
                         className="icon-btn icon-btn--ghost"
                         onClick={() => {
                           setLines((ls) => ls.filter((x) => x.id !== l.id));
-                          setShareCents(null);
                         }}
                         aria-label={`Remover ${m?.name ?? l.method}`}
                       >
@@ -492,6 +453,38 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
                         </label>
                       )}
                     </div>
+                    {bill && whole && due > 0 && (
+                      <div className="checkout__split">
+                        <span className="checkout__split-title">Dividir igualmente</span>
+                        <div className="checkout__split-row">
+                          <Stepper
+                            value={people}
+                            label="pessoas"
+                            min={Math.max(2, sharesPaid + 1)}
+                            canAdd={people < 20}
+                            onChange={(n) => setPeople(Math.min(20, Math.max(2, sharesPaid + 1, n)))}
+                          />
+                          <span className="small">
+                            {people} pessoas
+                            {sharesPaid > 0 && ` (${sharesPaid} já ${sharesPaid === 1 ? "pagou" : "pagaram"})`} ·{" "}
+                            <strong>{money(shares[0])}</strong> {peopleLeft === 1 ? "para quem falta" : "cada"}
+                            {shares[0] !== shares[peopleLeft - 1] && (
+                              <small className="muted"> (algumas {money(shares[peopleLeft - 1])})</small>
+                            )}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn--small"
+                          disabled={busy}
+                          onClick={() => {
+                            patch(l.id, { amount: centsToInput(shares[0]), shareCents: shares[0] });
+                          }}
+                        >
+                          Usar uma parte ({money(shares[0])}) no {m?.name ?? l.method}
+                        </button>
+                      </div>
+                    )}
                     {c > 0 && (
                       <p className="pay-line__change">
                         <Banknote size={16} aria-hidden /> Troco: <strong>{money(c)}</strong>

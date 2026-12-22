@@ -124,9 +124,11 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   mesas juntadas ("+ mesa 4" / "junto com a mesa 3"). Filtro por status com contagem.
   Tocando numa mesa abre o painel (no celular, uma folha que sobe):
   - **livre/reservada**: **Abrir mesa** com nome e observação opcionais (a conta também abre
-    sozinha no primeiro pedido), **Reservar** / **Cancelar reserva** e **Tirar de uso**;
+    sozinha no primeiro pedido; mesa sem nome ganha o nome **digitado no primeiro pedido da
+    equipe** que tiver nome, e os pedidos seguintes com outros nomes não trocam; não vale para
+    pedido do QR, pedido de comanda individual nem o nome do cadastro do cliente), **Reservar** / **Cancelar reserva** e **Tirar de uso**;
     inativa: **Reativar**;
-  - **ocupada**: **Lançar pedido** (vai ao PDV já com a mesa escolhida), **Receber** (caixa:
+  - **ocupada**: o nome da mesa com o lápis para **editar** (ou apagar); **Lançar pedido** (vai ao PDV já com a mesa escolhida), **Receber** (caixa:
     abre a conta no caixa), **Pré-conta**; os pedidos com status e total, e em cada um a
     **comanda** de quem é; criar **comandas individuais** e ver quanto falta em cada; subtotal,
     10%, desconto, já pago e falta pagar; **Juntar mesa** (livre entra na conta; ocupada tem a
@@ -163,7 +165,8 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     **Vencendo**, com contagem. Tocando num insumo abre o painel com **Entrada** (quantidade em
     qualquer unidade aceita — kg/g, l/ml ou as de compra, como "saco (25 kg)", que já vem
     escolhida —, preço opcional que atualiza o custo, validade e lote), **Saída** (motivos
-    prontos: quebra/perda, vencido, consumo interno, devolução) e **Contagem** (informa quanto
+    prontos, em botões que quebram linha para todos aparecerem: quebra/perda, vencido, consumo
+    interno, devolução) e **Contagem** (informa quanto
     tem; o sistema acerta a diferença), mais os lotes com saldo e as últimas 30
     movimentações. Dono e gerente também têm **Novo insumo** e o lápis para editar (nome,
     mínimo, ideal, custo, fornecedor preferido, unidade de compra e as unidades de compra,
@@ -286,9 +289,10 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     **Pré-conta** (o texto da API para o cliente conferir); na mesa, **o que pagar**: conta
     toda ou só uma comanda individual; taxa de serviço liga/desliga; **desconto** só para
     dono/gerente (vale ao fechar a conta inteira); totais com o já pago e o que falta;
-  - **dividir igualmente** (2 a 20 pessoas, mesmo cálculo da API, os centavos que sobram vão
-    para as primeiras) com **Cobrar uma parte**; a cada parte paga, as próximas são
-    recalculadas só entre quem ainda falta pagar;
+  - **dividir igualmente** fica **dentro da forma de pagamento** escolhida (primeiro toca em Pix,
+    dinheiro…, depois divide): 2 a 20 pessoas, mesmo cálculo da API (os centavos que sobram vão
+    para as primeiras), e **Usar uma parte** põe o valor de uma pessoa naquela linha; a cada
+    parte paga, as próximas são recalculadas só entre quem ainda falta pagar;
   - formas de pagamento da API como botões; cada um vira uma linha com o valor (já vem com o
     que falta) e dá para misturar várias. No dinheiro, o campo **Recebido** calcula o **troco**
     (só na tela; a API guarda o valor da venda). "Outros" pede a data em que o dinheiro entra;

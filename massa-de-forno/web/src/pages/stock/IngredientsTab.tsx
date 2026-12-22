@@ -380,7 +380,7 @@ function IngredientPanel({
             </>
           )}
           {type === "saida" && (
-            <div className="chips-scroll" role="group" aria-label="Motivo">
+            <div className="chips-wrap" role="group" aria-label="Motivo">
               {SAIDA_REASONS.map((r) => (
                 <button key={r} type="button" className="cat-tab" aria-pressed={reason === r} onClick={() => setReason(reason === r ? "" : r)}>
                   {r}

@@ -280,3 +280,34 @@ test("separar mesa: comanda já paga com taxa de serviço diferente é recusada"
   assert.throws(() => s.bills.detachTable(a.billId!, mesa2.id), /outra taxa de serviço/);
   assert.equal(s.bills.get(bill2.id).status, "unida");
 });
+
+test("nome da mesa: o primeiro pedido com nome dá nome à mesa; os seguintes não trocam", () => {
+  const { s, mesa1, mesa2, lasanha, refrigerante } = setup();
+  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: lasanha.id }] }); // sem nome
+  assert.equal(s.bills.get(a.billId!).customerName, null);
+  s.orders.create({ type: "mesa", tableId: mesa1.id, customerName: "Cláudio", items: [{ productId: refrigerante.id }] });
+  s.orders.create({ type: "mesa", tableId: mesa1.id, customerName: "Marina", items: [{ productId: refrigerante.id }] });
+  const bill = s.bills.get(a.billId!);
+  assert.equal(bill.customerName, "Cláudio");
+  assert.deepEqual(bill.orders.map((o) => o.customerName), [null, "Cláudio", "Marina"]);
+
+  // Mesa aberta com nome não é trocada pelo pedido
+  const b = s.bills.open(mesa2.id, { customerName: "Família Souza" });
+  s.orders.create({ type: "mesa", tableId: mesa2.id, customerName: "Pedro", items: [{ productId: lasanha.id }] });
+  assert.equal(s.bills.get(b.id).customerName, "Família Souza");
+
+  // A equipe pode trocar ou apagar o nome
+  assert.equal(s.bills.update(a.billId!, { customerName: "Aniversário" }).customerName, "Aniversário");
+  assert.equal(s.bills.update(a.billId!, { customerName: null }).customerName, null);
+});
+
+test("nome da mesa: não vem do cadastro do cliente, de comanda individual nem do QR", () => {
+  const { s, mesa1, mesa2, lasanha } = setup();
+  const ana = s.customers.create({ name: "Ana Cadastro", phone: "11999990000" });
+  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, customerId: ana.id, items: [{ productId: lasanha.id }] });
+  assert.equal(s.bills.get(a.billId!).customerName, null); // nome do cadastro não vai para a conta
+  const bill2 = s.bills.open(mesa2.id);
+  const tab = s.bills.addTab(bill2.id, { label: "Pedro" }).parts.find((p) => p.tabId)!.tabId!;
+  s.orders.create({ type: "mesa", tableId: mesa2.id, tabId: tab, customerName: "Pedro", items: [{ productId: lasanha.id }] });
+  assert.equal(s.bills.get(bill2.id).customerName, null);
+});

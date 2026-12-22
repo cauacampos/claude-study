@@ -10,6 +10,8 @@ export interface PayLine {
   received: string;
   /** Formas sem prazo fixo ("Outros"): quando o dinheiro entra. */
   dueDate: string;
+  /** Valor da parte posto por "Usar uma parte" (conta como uma pessoa paga se não for mudado). */
+  shareCents?: number;
 }
 
 /** 5790 → "57,90" (para preencher campos de valor). */

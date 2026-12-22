@@ -2414,8 +2414,29 @@ button {
   font-size: 0.875rem;
 }
 
+.checkout__split {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.checkout__split-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.checkout__split-row {
+  flex-wrap: wrap;
+}
+
 .checkout__split > .btn {
   align-self: flex-start;
+  white-space: normal;
+  text-align: left;
 }
 
 .pay-lines {
@@ -2875,6 +2896,14 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* Escolhas curtas que quebram linha (nada escondido à direita). */
+.chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
 .kds .chips-scroll {
   margin-bottom: 0;
 }
@@ -3291,6 +3320,23 @@ button {
   flex-direction: column;
   gap: 2px;
   font-size: 1.0625rem;
+}
+
+.table-panel__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.table-panel__rename {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.table-panel__rename input {
+  flex: 1 1 160px;
+  min-width: 0;
 }
 
 .table-panel__notes {

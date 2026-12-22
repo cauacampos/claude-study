@@ -201,6 +201,8 @@ function BillView({
   const [picker, setPicker] = useState<Picker>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
   const [tabLabel, setTabLabel] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [newName, setNewName] = useState("");
   const main = bill.tables.find((t) => t.main)!;
   const byTable = billByTable(data.bills);
   const nums = bill.tables.map((t) => t.number).join(" + ");
@@ -241,7 +243,50 @@ function BillView({
     <>
       <section className="pos-section">
         <div className="table-panel__who">
-          <strong>{bill.customerName ?? "Sem nome"}</strong>
+          {renaming ? (
+            <form
+              className="table-panel__rename"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (busy) return;
+                void run(
+                  () => api(`/bills/${bill.id}`, { method: "PATCH", body: { customerName: newName.trim() || null } }),
+                  newName.trim() ? `Mesa ${table.number} agora é "${newName.trim()}".` : `Mesa ${table.number} ficou sem nome.`,
+                ).then((ok) => ok && setRenaming(false));
+              }}
+            >
+              <input
+                aria-label="Nome da mesa"
+                value={newName}
+                maxLength={60}
+                autoFocus
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="ex.: Família Souza"
+              />
+              <button type="submit" className="btn btn--small btn--primary" disabled={busy}>
+                Salvar
+              </button>
+              <button type="button" className="btn btn--small" onClick={() => setRenaming(false)}>
+                Cancelar
+              </button>
+            </form>
+          ) : (
+            <span className="table-panel__name">
+              <strong>{bill.customerName ?? "Sem nome"}</strong>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Editar o nome da mesa"
+                title="Editar o nome da mesa"
+                onClick={() => {
+                  setNewName(bill.customerName ?? "");
+                  setRenaming(true);
+                }}
+              >
+                <Pencil size={14} aria-hidden />
+              </button>
+            </span>
+          )}
           {bill.tables.length > 1 && <span className="muted small">Mesas {nums}</span>}
         </div>
         {bill.notes && <p className="table-panel__notes">{bill.notes}</p>}

@@ -512,6 +512,16 @@ export class OrdersService {
           now,
         );
       const id = Number(lastInsertRowid);
+      // Mesa sem nome ganha o nome digitado no primeiro pedido da equipe que tiver nome (os
+      // seguintes não trocam). Não usa: pedido do QR (pode ser recusado), pedido de comanda
+      // individual (é o nome de uma pessoa, não da mesa) nem o nome do cadastro do cliente (a
+      // conta não fica ligada a ele, e o nome sobraria depois de anonimizar).
+      const typedName = d.customerName?.trim();
+      if (billId && typedName && source === "equipe" && !d.tabId) {
+        this.db
+          .prepare("UPDATE table_bills SET customer_name = ? WHERE id = ? AND (customer_name IS NULL OR TRIM(customer_name) = '')")
+          .run(typedName, billId);
+      }
       for (const item of d.items) this.insertItem(id, item);
       if (d.send && d.items.length) this.sendPending(id);
       this.recalcStatus(id);
