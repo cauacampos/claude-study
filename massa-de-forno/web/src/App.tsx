@@ -5,7 +5,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ComingSoonPage } from "./pages/ComingSoonPage";
 import { SetupPage } from "./pages/SetupPage";
 import { UsersPage } from "./pages/UsersPage";
-import { ADMIN, CASHIER, FLOOR, can, useAuth } from "./auth/AuthContext";
+import { ADMIN, CASHIER, FLOOR, KITCHEN, can, useAuth } from "./auth/AuthContext";
 import type { Role } from "./api/types";
 import { PosPage } from "./pages/pos/PosPage";
 import { CheckoutPage } from "./pages/checkout/CheckoutPage";
@@ -13,6 +13,7 @@ import { CatalogPage } from "./pages/CatalogPage";
 import { TableOrderPage } from "./pages/TableOrderPage";
 import { KitchenPage } from "./pages/kitchen/KitchenPage";
 import { TablesPage } from "./pages/tables/TablesPage";
+import { StockPage } from "./pages/stock/StockPage";
 
 export function App() {
   return (
@@ -65,7 +66,15 @@ export function App() {
             </RequireRole>
           }
         />
-        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa", "/mesas", "/cozinha"].includes(n.to)).map((n) => (
+        <Route
+          path="estoque"
+          element={
+            <RequireRole roles={KITCHEN}>
+              <StockPage />
+            </RequireRole>
+          }
+        />
+        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa", "/mesas", "/cozinha", "/estoque"].includes(n.to)).map((n) => (
           <Route key={n.to} path={n.to.slice(1)} element={<ComingSoonPage title={n.label} />} />
         ))}
       </Route>

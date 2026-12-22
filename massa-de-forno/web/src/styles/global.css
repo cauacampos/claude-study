@@ -3400,3 +3400,281 @@ button {
     width: auto;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Estoque
+   --------------------------------------------------------------------------- */
+.text-danger {
+  color: var(--red);
+}
+
+.text-ok {
+  color: var(--green);
+}
+
+.btn--danger {
+  background: var(--red);
+  border-color: var(--red);
+}
+
+.stock-tabs {
+  grid-template-columns: repeat(3, auto);
+}
+
+.stock-tabs .segmented__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stock-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.stock-filters .pos-menu__search {
+  flex: 1 1 240px;
+  margin: 0;
+}
+
+.stock-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.stock-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.stock-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 12px 8px;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stock-row:hover,
+.stock-row[aria-pressed="true"] {
+  background: var(--surface-2);
+}
+
+.stock-row__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.stock-row__main small {
+  overflow-wrap: anywhere;
+}
+
+.stock-row__qty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stock-bar {
+  display: block;
+  height: 4px;
+  max-width: 240px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-radius: 4px;
+}
+
+.stock-bar__fill {
+  display: block;
+  height: 100%;
+  background: var(--green);
+}
+
+.stock-bar__fill--low {
+  background: var(--orange);
+}
+
+.stock-panel__stock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.stock-panel__stock > strong {
+  font-size: 1.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-panel__qty {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.stock-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.stock-history li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stock-history li > strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.shopping-list {
+  margin-bottom: 12px;
+}
+
+.shopping-list__btn {
+  width: 100%;
+}
+
+.stock-units {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.stock-units legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.stock-units__row {
+  display: grid;
+  grid-template-columns: 1fr auto 80px auto auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.stock-units__row input {
+  min-width: 0;
+}
+
+.expiry-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.expiry-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 12px 0;
+}
+
+.expiry-row + .expiry-row {
+  border-top: 1px solid var(--border);
+}
+
+.expiry-row__main {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.receive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.receive-list li {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.receive-list__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.stock-page .chips-scroll {
+  margin-bottom: 16px;
+}
+
+.field > select {
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.field > select:focus {
+  border-color: var(--primary);
+  box-shadow: var(--focus);
+  outline: none;
+}
+
+.field > select:disabled {
+  opacity: 0.6;
+}
+
+.stock-filters .chips-scroll {
+  margin: 0;
+}
+
+.stock-filters .pos-menu__search {
+  max-width: none;
+}
+
+@media (max-width: 600px) {
+  .stock-tabs {
+    grid-template-columns: repeat(3, 1fr);
+    width: 100%;
+  }
+
+  .stock-row {
+    flex-wrap: wrap;
+  }
+
+  .stock-row__qty {
+    flex-direction: row;
+    align-items: center;
+  }
+}

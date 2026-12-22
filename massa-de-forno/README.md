@@ -123,6 +123,28 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   avisa e continua mostrando a última fila. Se outro aparelho já tinha mexido no item, a tela
   avisa e se atualiza em vez de pular uma etapa. No celular e no tablet em pé, as colunas
   viram abas com a contagem.
+- **Estoque** (`/estoque`, cozinha e gestão — salão e caixa não veem), em três abas:
+  - **Insumos**: lista com estoque, mínimo, custo, próxima validade e uma barra até o estoque
+    ideal; selos "abaixo do mínimo", "negativo" (vendeu mais do que o registrado) e "vencendo"
+    (lote vence em até 7 dias). Busca (sem ligar para acento) e filtros **Abaixo do mínimo** e
+    **Vencendo**, com contagem. Tocando num insumo abre o painel com **Entrada** (quantidade em
+    qualquer unidade aceita — kg/g, l/ml ou as de compra, como "saco (25 kg)", que já vem
+    escolhida —, preço opcional que atualiza o custo, validade e lote), **Saída** (motivos
+    prontos: quebra/perda, vencido, consumo interno, devolução) e **Contagem** (informa quanto
+    tem; o sistema acerta a diferença), mais os lotes com saldo e as últimas 30
+    movimentações. Dono e gerente também têm **Novo insumo** e o lápis para editar (nome,
+    mínimo, ideal, custo, fornecedor preferido, unidade de compra e as unidades de compra,
+    ex.: 1 caixa = 5 kg; a unidade de estoque não muda depois de cadastrado);
+  - **Validades**: lotes com saldo vencidos e que vencem em até 3, 7, 15 ou 30 dias, com
+    quantidade e valor ao custo do lote, e **Dar baixa** no que sobrou (com motivo);
+  - **Compras**: **Precisa comprar** (a lista automática: o que está no ponto de pedido, com a
+    sugestão na unidade de compra, custo estimado e fornecedor) e, para dono/gerente, **Gerar
+    pedidos de compra** (um rascunho por fornecedor; avisa os insumos sem fornecedor). Abaixo,
+    os pedidos de compra por status. No painel: **Marcar como enviado** (mostra a mensagem
+    pronta para mandar ao fornecedor, com **Copiar texto**), **Receber mercadoria** (conferência
+    item a item: quanto chegou, 0 = não veio, validade e lote; dono/gerente também ajusta o
+    preço da nota e o vencimento da conta) e **Cancelar compra** (com motivo). Receber dá
+    entrada no estoque e gera a conta a pagar.
 - **Primeiro acesso** (`/primeiro-acesso`): com o banco sem nenhum usuário, o login manda
   para cá para criar a conta do **dono** (nome, usuário, senha e confirmação); depois entra
   direto. Com o sistema já configurado, a tela só avisa e leva ao login.

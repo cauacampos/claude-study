@@ -138,13 +138,117 @@ export interface RestaurantTable {
   openBillId: number | null;
 }
 
+export interface IngredientUnit {
+  name: string;
+  /** Quanto 1 unidade vale na unidade de estoque. */
+  factor: number;
+}
+
 export interface Ingredient {
   id: number;
   name: string;
   unit: string;
   stockQuantity: number;
   minStock: number;
+  maxStock: number | null;
+  costPerUnitCents: number;
+  preferredSupplierId: number | null;
+  purchaseUnit: string | null;
+  units: IngredientUnit[];
   nextExpiry: string | null;
+  active: boolean;
+  lowStock: boolean;
+}
+
+export type MovementType = "entrada" | "saida" | "ajuste" | "consumo";
+
+export interface IngredientMovement {
+  id: number;
+  type: MovementType;
+  quantity: number;
+  reason: string | null;
+  orderId: number | null;
+  purchaseOrderId: number | null;
+  costCents: number;
+  createdAt: string;
+}
+
+export interface Batch {
+  id: number;
+  ingredientId: number;
+  ingredientName: string;
+  unit: string;
+  code: string | null;
+  quantity: number;
+  remaining: number;
+  expiresAt: string | null;
+  expired: boolean;
+  daysToExpire: number | null;
+  unitCostCents: number;
+}
+
+export interface Supplier {
+  id: number;
+  name: string;
+  phone: string | null;
+  paymentTermDays: number;
+  leadTimeDays: number;
+  active: boolean;
+}
+
+export type PurchaseStatus = "rascunho" | "enviado" | "recebido" | "cancelado";
+
+export interface PurchaseItem {
+  id: number;
+  ingredientId: number;
+  ingredientName: string;
+  stockUnit: string;
+  quantity: number;
+  unit: string;
+  factor: number;
+  stockQuantity: number;
+  unitPriceCents: number;
+  totalCents: number;
+  receivedQuantity: number | null;
+  receivedPriceCents: number | null;
+  receivedTotalCents: number | null;
+  expiresAt: string | null;
+  batchCode: string | null;
+}
+
+export interface PurchaseOrder {
+  id: number;
+  supplierId: number;
+  supplierName: string;
+  status: PurchaseStatus;
+  expectedDate: string | null;
+  invoiceNumber: string | null;
+  notes: string | null;
+  cancelReason: string | null;
+  items: PurchaseItem[];
+  totalCents: number;
+  receivedTotalCents: number | null;
+  createdAt: string;
+  sentAt: string | null;
+}
+
+export interface ShoppingListItem {
+  ingredientId: number;
+  ingredientName: string;
+  stockUnit: string;
+  stockQuantity: number;
+  minStock: number;
+  targetStock: number;
+  incomingQuantity: number;
+  neededQuantity: number;
+  suggestedQuantity: number;
+  purchaseUnit: string;
+  estimatedCostCents: number;
+}
+
+export interface ShoppingList {
+  groups: { supplierId: number | null; supplierName: string | null; items: ShoppingListItem[]; estimatedTotalCents: number }[];
+  estimatedTotalCents: number;
 }
 
 export interface Summary {
