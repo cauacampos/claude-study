@@ -11,6 +11,39 @@ export function isoDate(d: Date) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+/** "2026-12-24" → "24/12/2026". */
+export function brDate(iso: string) {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return `${d}/${m}/${y}`;
+}
+
+/** Horário ISO (UTC) → "24/12/2026" no dia local (depois das 21h ainda é o mesmo dia aqui). */
+export function brDateTime(iso: string) {
+  return new Date(iso).toLocaleDateString("pt-BR");
+}
+
+/** Dias até uma data AAAA-MM-DD (negativo = já passou), pelo dia local. */
+export function daysUntil(iso: string, now = new Date()) {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  const target = new Date(y!, m! - 1, d!).getTime();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return Math.round((target - today) / 86_400_000);
+}
+
+/** "1,5" / "R$ 1.234,56" → centavos; vazio ou inválido → null. */
+export function parseCents(text: string): number | null {
+  if (text.includes("-")) return null;
+  const t = text.replace(/[^\d,.]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", ".");
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
+}
+
+/** Centavos → "1234,56" para preencher um campo. */
+export function centsInput(cents: number) {
+  return (cents / 100).toFixed(2).replace(".", ",");
+}
+
 export function addDays(d: Date, days: number) {
   const r = new Date(d);
   r.setDate(r.getDate() + days);

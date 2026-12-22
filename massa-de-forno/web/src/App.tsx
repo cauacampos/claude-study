@@ -14,6 +14,7 @@ import { TableOrderPage } from "./pages/TableOrderPage";
 import { KitchenPage } from "./pages/kitchen/KitchenPage";
 import { TablesPage } from "./pages/tables/TablesPage";
 import { StockPage } from "./pages/stock/StockPage";
+import { FinancePage } from "./pages/finance/FinancePage";
 
 export function App() {
   return (
@@ -74,7 +75,15 @@ export function App() {
             </RequireRole>
           }
         />
-        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa", "/mesas", "/cozinha", "/estoque"].includes(n.to)).map((n) => (
+        <Route
+          path="financeiro"
+          element={
+            <RequireRole roles={CASHIER}>
+              <FinancePage />
+            </RequireRole>
+          }
+        />
+        {NAV.filter((n) => !["/painel", "/usuarios", "/pedidos", "/caixa", "/mesas", "/cozinha", "/estoque", "/financeiro"].includes(n.to)).map((n) => (
           <Route key={n.to} path={n.to.slice(1)} element={<ComingSoonPage title={n.label} />} />
         ))}
       </Route>

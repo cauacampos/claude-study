@@ -13,11 +13,7 @@ export function parseQty(text: string): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-/** "2026-12-24" → "24/12/2026". */
-export function brDate(iso: string) {
-  const [y, m, d] = iso.slice(0, 10).split("-");
-  return `${d}/${m}/${y}`;
-}
+export { brDate, daysUntil } from "../../lib/format";
 
 export function expiryLabel(days: number | null) {
   if (days === null) return "sem validade";
@@ -40,11 +36,3 @@ export const PURCHASE_STATUS_LABEL: Record<string, string> = {
   recebido: "Recebido",
   cancelado: "Cancelado",
 };
-
-/** Dias até uma data AAAA-MM-DD (negativo = já passou), pelo dia local. */
-export function daysUntil(iso: string, now = new Date()) {
-  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  const target = new Date(y!, m! - 1, d!).getTime();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  return Math.round((target - today) / 86_400_000);
-}

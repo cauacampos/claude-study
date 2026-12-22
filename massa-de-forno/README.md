@@ -145,6 +145,28 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     item a item: quanto chegou, 0 = não veio, validade e lote; dono/gerente também ajusta o
     preço da nota e o vencimento da conta) e **Cancelar compra** (com motivo). Receber dá
     entrada no estoque e gera a conta a pagar.
+- **Financeiro** (`/financeiro`, caixa e gestão — salão e cozinha não veem), em abas:
+  - **A receber** (caixa e gestão): resumo (em aberto, vencidas, o que cai em até 7 dias com o
+    líquido) e a lista por filtro — **Em aberto**, **Vencidas**, **Recebidas** e **Canceladas**
+    (estas duas pelo mês de vencimento). Em cada conta pendente: **Caiu na conta** (repasse do
+    cartão: baixa pelo líquido, sem passar pelo caixa), **Cliente pagou** (ex.: quitou o fiado;
+    escolhe a forma, mostra a taxa e entra no caixa aberto — com o caixa fechado a tela avisa) e
+    cancelar. **Nova conta a receber** para valores fora das vendas (ex.: encomenda paga
+    depois); fiado exige o nome do cliente;
+  - **A pagar** (dono e gerente): resumo (vencidas, vencem em até 7 dias, total em aberto e o
+    pago no mês), filtros por situação, **categoria** e mês; em cada conta **Pagar**, editar e
+    cancelar; **Nova conta a pagar** com categoria e fornecedor cadastrado ou nome livre. Mostra
+    de onde veio a conta (compra #N, conta fixa do mês);
+  - **Contas fixas** (dono e gerente): os modelos (aluguel, energia, folha...) com valor, dia do
+    vencimento, período e até que mês já foram gerados; o resumo avisa quais ainda não geraram
+    a conta do mês. **Gerar contas do mês** (de 1 a 12 meses, sem duplicar), cadastrar, editar
+    (o novo valor vale para os próximos meses) e desativar;
+  - **Caixas** (dono e gerente): se o caixa está aberto agora e a diferença somada dos últimos
+    30 fechamentos; cada caixa com abertura, fechamento, troco, vendas, contado e "bateu",
+    "faltou R$ X" ou "sobrou R$ X". Tocando, abre o detalhe por forma de pagamento,
+    suprimentos, sangrias, o dinheiro esperado na gaveta e cada sangria/suprimento/recebimento;
+  - **Formas de pagamento**: taxa, prazo (D+N, na hora ou data informada), se entra na gaveta
+    e se exige cliente. Dono e gerente cadastram (o código não muda depois), editam e desativam.
 - **Primeiro acesso** (`/primeiro-acesso`): com o banco sem nenhum usuário, o login manda
   para cá para criar a conta do **dono** (nome, usuário, senha e confirmação); depois entra
   direto. Com o sistema já configurado, a tela só avisa e leva ao login.
@@ -553,7 +575,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   - sem corpo: o dinheiro caiu na conta (ex.: repasse do cartão);
   - com `{"paymentMethod":"dinheiro"}`: o cliente veio pagar (ex.: quitou o fiado). Entra no
     caixa aberto como recebimento, e a forma/taxa passam a ser as do pagamento real.
-- Também podem ser lançadas manualmente (ex.: encomenda para festa).
+- Também podem ser lançadas manualmente (ex.: encomenda para festa). Com forma que exige
+  cliente (fiado), o nome do cliente é obrigatório.
 
 ### Contas a pagar
 - Categorias: fornecedor, aluguel, energia, água, gás, salário, imposto, manutenção, outros.

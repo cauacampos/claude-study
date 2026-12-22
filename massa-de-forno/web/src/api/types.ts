@@ -107,18 +107,84 @@ export interface PaymentInput {
   dueDate?: string;
 }
 
+export interface CashMovement {
+  id: number;
+  type: "venda" | "recebimento" | "sangria" | "suprimento";
+  paymentMethod: string | null;
+  amountCents: number;
+  description: string | null;
+  createdAt: string;
+}
+
 export interface CashSession {
   id: number;
   status: "aberto" | "fechado";
   openingCents: number;
   openedAt: string;
+  closedAt?: string | null;
+  notes?: string | null;
   totals: {
     byPaymentMethod: Record<string, number>;
     salesCents: number;
+    receiptsCents?: number;
+    withdrawalsCents?: number;
+    depositsCents?: number;
     expectedCashCents: number;
     countedCents: number | null;
     differenceCents: number | null;
   };
+  movements?: CashMovement[];
+}
+
+export interface Receivable {
+  id: number;
+  description: string;
+  orderId: number | null;
+  billId: number | null;
+  paymentMethod: string;
+  amountCents: number;
+  feeCents: number;
+  netCents: number;
+  dueDate: string;
+  status: "pendente" | "recebida" | "cancelada";
+  overdue: boolean;
+  receivedAt: string | null;
+  customerName: string | null;
+  notes: string | null;
+}
+
+export const PAYABLE_CATEGORIES = ["fornecedor", "aluguel", "energia", "agua", "gas", "salario", "imposto", "manutencao", "outros"] as const;
+export type PayableCategory = (typeof PAYABLE_CATEGORIES)[number];
+
+export interface Payable {
+  id: number;
+  description: string;
+  supplier: string | null;
+  supplierId: number | null;
+  purchaseOrderId: number | null;
+  recurringId: number | null;
+  referenceMonth: string | null;
+  category: PayableCategory;
+  amountCents: number;
+  dueDate: string;
+  status: "pendente" | "paga" | "cancelada";
+  overdue: boolean;
+  paidAt: string | null;
+  notes: string | null;
+}
+
+export interface RecurringPayable {
+  id: number;
+  description: string;
+  supplierId: number | null;
+  category: PayableCategory;
+  amountCents: number;
+  dayOfMonth: number;
+  startMonth: string;
+  endMonth: string | null;
+  active: boolean;
+  notes: string | null;
+  lastGeneratedMonth: string | null;
 }
 
 export interface LoyaltyReward {

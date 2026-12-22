@@ -128,6 +128,10 @@ export class ReceivablesService {
   create(input: z.input<typeof createReceivableSchema>): Receivable {
     const d = createReceivableSchema.parse(input);
     const method = this.deps.paymentMethods.usable(d.paymentMethod);
+    // Fiado sem nome: ninguém saberia de quem cobrar.
+    if (method.requiresCustomer && !d.customerName) {
+      throw new AppError(`Para "${method.name}", informe o nome do cliente`);
+    }
     const fee = this.deps.paymentMethods.feeFor(method, d.amountCents);
     const now = nowIso();
     const { lastInsertRowid } = this.db
