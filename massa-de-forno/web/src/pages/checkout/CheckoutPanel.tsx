@@ -144,7 +144,11 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
         run: async () => {
           await api(`/bills/${b.id}/pay`, { method: "POST", body: { payments } });
           // Cada linha com a parte de uma pessoa (sem valor mudado) conta como uma pessoa que pagou.
-          const paidShares = lines.filter((l) => l.shareCents !== undefined && lineCents(l) === l.shareCents).length;
+          // (Só se ainda for uma das partes atuais: mudou o número de pessoas ou o desconto, não conta.)
+          const current = splitShares(due, Math.max(1, people - sharesPaid));
+          const paidShares = lines.filter(
+            (l) => l.shareCents !== undefined && lineCents(l) === l.shareCents && current.includes(l.shareCents),
+          ).length;
           if (paidShares) setSharesPaid((n) => n + paidShares);
           setLines([]);
           await onChanged();
