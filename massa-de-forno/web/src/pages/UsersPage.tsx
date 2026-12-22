@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { LockOpen, Pencil, Search, UserPlus, Users } from "lucide-react";
-import { api } from "../api/client";
-import type { Role, StaffUser } from "../api/types";
+import { LockOpen, Pencil, Search, ShieldAlert, UserPlus, Users } from "lucide-react";
+import { api, ApiError } from "../api/client";
+import type { BlockedNetwork, Role, StaffUser } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Modal } from "../components/Modal";
 import { PasswordInput } from "../components/PasswordInput";
 import { initials, ROLE_LABEL } from "../lib/format";
 import { normalizeUsername, passwordError, usernameError } from "../lib/validation";
+import { RESTAURANT_TZ } from "./reports/period";
 
 const ROLES: { value: Role; hint: string }[] = [
   { value: "dono", hint: "tudo, inclusive cadastrar outros donos" },
@@ -26,6 +27,20 @@ export function UsersPage() {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [q, setQ] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [networks, setNetworks] = useState<BlockedNetwork[] | null>(null);
+  const [networksError, setNetworksError] = useState<string | null>(null);
+
+  const loadNetworks = useCallback(() => {
+    api<BlockedNetwork[]>("/users/blocked-networks")
+      .then((n) => {
+        setNetworks(n);
+        setNetworksError(null);
+      })
+      .catch((e) => {
+        setNetworks(null);
+        setNetworksError(e instanceof Error ? e.message : "erro desconhecido");
+      });
+  }, []);
 
   const load = useCallback(() => {
     api<StaffUser[]>("/users")
@@ -34,7 +49,8 @@ export function UsersPage() {
         setError(null);
       })
       .catch((e) => setError(e.message));
-  }, []);
+    loadNetworks();
+  }, [loadNetworks]);
 
   useEffect(load, [load]);
 
@@ -56,12 +72,44 @@ export function UsersPage() {
       await api(`/users/${u.id}/unlock`, { method: "POST" });
       setError(null);
       setNotice(
-        `Bloqueios de login de ${u.name} limpos. Se o bloqueio for da rede (muitas tentativas do mesmo lugar), ele termina sozinho em até 15 min.`,
+        `Bloqueios de login de ${u.name} limpos. Se a rede inteira estiver bloqueada, libere-a em "Redes bloqueadas".`,
       );
       setTimeout(() => setNotice(null), 8000);
+      loadNetworks();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não foi possível desbloquear");
     }
+  }
+
+  // Libera uma rede bloqueada (muitas tentativas de login erradas do mesmo lugar).
+  async function unblock(n: BlockedNetwork) {
+    // Rede que não é a deste aparelho pode ser de quem está tentando adivinhar senhas.
+    if (
+      !n.current &&
+      !window.confirm(
+        `A rede ${n.ip} não é a deste aparelho. Se não for do restaurante, liberar permite novas tentativas de senha vindas dela. Liberar mesmo assim?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await api("/users/blocked-networks/unblock", { method: "POST", body: { ip: n.ip } });
+      setError(null);
+      setNotice(
+        `Rede ${n.ip} liberada. Quem ainda tiver bloqueio próprio precisa do botão Desbloquear no usuário (conta de dono, só pelo dono).`,
+      );
+      setTimeout(() => setNotice(null), 6000);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        // O bloqueio venceu entre a lista e o clique: para quem está na rede, já está liberada.
+        setError(null);
+        setNotice(`A rede ${n.ip} já estava liberada.`);
+        setTimeout(() => setNotice(null), 6000);
+      } else {
+        setError(e instanceof Error ? e.message : "Não foi possível liberar a rede");
+      }
+    }
+    loadNetworks();
   }
 
   function saved(msg: string) {
@@ -171,6 +219,52 @@ export function UsersPage() {
                     <LockOpen size={16} />
                   </button>
                 </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="card networks" aria-labelledby="networks-title">
+        <div className="networks__head">
+          <h2 id="networks-title">
+            <ShieldAlert size={18} aria-hidden /> Redes bloqueadas
+          </h2>
+          <button className="btn btn--ghost btn--small" onClick={loadNetworks}>
+            Atualizar
+          </button>
+        </div>
+        <p className="muted small">
+          Depois de muitas senhas erradas vindas do mesmo lugar, o login fica bloqueado nessa rede por
+          15 minutos para quem entra de um aparelho novo. Se for o Wi-Fi do restaurante, libere aqui.
+        </p>
+        {networksError ? (
+          <p className="alert" role="alert">
+            Não foi possível carregar as redes bloqueadas ({networksError}). Tente "Atualizar".
+          </p>
+        ) : networks === null ? null : networks.length === 0 ? (
+          <p className="empty empty--small">Nenhuma rede bloqueada agora.</p>
+        ) : (
+          <ul className="networks__list">
+            {networks.map((n) => (
+              <li key={n.ip} className="networks__row">
+                <span className="row__main">
+                  <strong>
+                    {n.ip}
+                    {n.current && <span className="chip chip--warn networks__chip">esta rede</span>}
+                  </strong>
+                  <small className="muted">
+                    bloqueada até{" "}
+                    {new Date(n.lockedUntil).toLocaleTimeString("pt-BR", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      timeZone: RESTAURANT_TZ,
+                    })}
+                  </small>
+                </span>
+                <button className="btn btn--small" onClick={() => unblock(n)}>
+                  <LockOpen size={14} aria-hidden /> Liberar
+                </button>
               </li>
             ))}
           </ul>

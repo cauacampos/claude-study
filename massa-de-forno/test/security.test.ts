@@ -245,6 +245,92 @@ test("login: 20 falhas do mesmo IP (usuários variados) bloqueiam o IP", () => {
   assert.ok(users.login({ username: "dono", password: PASSWORD }, "10.0.0.1").token); // outro IP entra
 });
 
+test("redes bloqueadas: a gestão vê e libera a rede; bloqueio por usuário continua", () => {
+  const { users, advance } = usersWithClock();
+  const dono = users.list().find((u) => u.role === "dono")!;
+  for (let i = 0; i < LOGIN_MAX_FAILURES_PER_IP; i++) {
+    assert.throws(() => users.login({ username: `tentativa${i}`, password: "x" }, "10.0.0.9"), /inválidos/);
+  }
+  const [rede] = users.listBlockedNetworks("10.0.0.9");
+  assert.equal(rede!.ip, "10.0.0.9");
+  assert.equal(rede!.current, true);
+  assert.equal(users.listBlockedNetworks("10.0.0.1")[0]!.current, false);
+  assert.throws(() => users.login({ username: "dono", password: PASSWORD }, "10.0.0.9"), /Muitas tentativas/);
+  users.unblockNetwork({ ip: "10.0.0.9" }, dono);
+  assert.deepEqual(users.listBlockedNetworks(), []);
+  assert.ok(users.login({ username: "dono", password: PASSWORD }, "10.0.0.9").token);
+  // Rede sem bloqueio: 404. Bloqueio vencido some da lista sozinho.
+  assert.throws(() => users.unblockNetwork({ ip: "10.0.0.9" }, dono), (e: { status?: number }) => e.status === 404);
+  for (let i = 0; i < LOGIN_MAX_FAILURES_PER_IP; i++) {
+    assert.throws(() => users.login({ username: `outra${i}`, password: "x" }, "10.0.0.7"));
+  }
+  advance(LOGIN_LOCK_MINUTES * 60_000 + 1);
+  assert.deepEqual(users.listBlockedNetworks(), []);
+  // Liberar a rede limpa usuário + IP dela, mas não o bloqueio do usuário (de qualquer rede).
+  for (let i = 0; i < LOGIN_MAX_FAILURES_PER_USER; i++) {
+    assert.throws(() => users.login({ username: "ana", password: "errada" }, `10.1.0.${i}`), /inválidos/);
+  }
+  for (let i = 0; i < LOGIN_MAX_FAILURES_PER_IP; i++) {
+    assert.throws(() => users.login({ username: `x${i}`, password: "x" }, "10.0.0.5"));
+  }
+  users.unblockNetwork({ ip: "10.0.0.5" }, dono);
+  assert.throws(() => users.login({ username: "ana", password: PASSWORD }, "10.0.0.5"), /Muitas tentativas/);
+  assert.ok(users.login({ username: "dono", password: PASSWORD }, "10.0.0.5").token);
+});
+
+test("redes bloqueadas: gerente libera a rede, mas não o bloqueio usuário + IP do dono; IP em outro formato", () => {
+  const { users } = usersWithClock();
+  const dono = users.list().find((u) => u.role === "dono")!;
+  const gerente = users.create({ name: "Gil", username: "gil", password: PASSWORD, role: "gerente" }, dono);
+  const block = (ip: string) => {
+    for (let i = 0; i < 5; i++) assert.throws(() => users.login({ username: "dono", password: "x" }, ip));
+    for (let i = 0; i < 5; i++) assert.throws(() => users.login({ username: "ana", password: "x" }, ip));
+    for (let i = 0; i < LOGIN_MAX_FAILURES_PER_IP; i++) assert.throws(() => users.login({ username: `z${i}`, password: "x" }, ip));
+  };
+  block("10.0.0.9");
+  users.unblockNetwork({ ip: "::ffff:10.0.0.9" }, gerente); // IPv4 escrito como IPv6: mesma rede
+  // IPv6: a faixa abreviada e em maiúsculas acha a mesma rede /64
+  for (let i = 0; i < LOGIN_MAX_FAILURES_PER_IP; i++) {
+    assert.throws(() => users.login({ username: `v${i}`, password: "x" }, ipKey("2001:db8::1")));
+  }
+  assert.equal(users.listBlockedNetworks()[0]!.ip, "2001:db8:0:0::/64");
+  users.unblockNetwork({ ip: "2001:DB8::/64" }, gerente);
+  assert.deepEqual(users.listBlockedNetworks(), []);
+  assert.ok(users.login({ username: "ana", password: PASSWORD }, "10.0.0.9").token);
+  assert.throws(() => users.login({ username: "dono", password: PASSWORD }, "10.0.0.9"), /Muitas tentativas/);
+  // Dono liberando a rede limpa também o dele (instância nova: o contador do dono, de
+  // qualquer rede, já está perto do limite de 10)
+  const outro = usersWithClock();
+  const dono2 = outro.users.list().find((u) => u.role === "dono")!;
+  for (let i = 0; i < 5; i++) assert.throws(() => outro.users.login({ username: "dono", password: "x" }, "10.0.0.8"));
+  for (let i = 0; i < LOGIN_MAX_FAILURES_PER_IP; i++) assert.throws(() => outro.users.login({ username: `z${i}`, password: "x" }, "10.0.0.8"));
+  outro.users.unblockNetwork({ ip: "10.0.0.8" }, dono2);
+  assert.ok(outro.users.login({ username: "dono", password: PASSWORD }, "10.0.0.8").token);
+});
+
+test("redes bloqueadas pela API: só dono/gerente; mostra a rede de quem vê e libera", async () => {
+  const api = await startApi();
+  try {
+    const gerente = await api.as("gerente");
+    const garcom = await api.as("garcom");
+    for (let i = 0; i < LOGIN_MAX_FAILURES_PER_IP; i++) {
+      await api.call("POST", "/auth/login", { username: `tentativa${i}`, password: "x" });
+    }
+    assert.equal((await api.call("POST", "/auth/login", { username: "caixa", password: PASSWORD })).status, 429);
+    assert.equal((await garcom.get("/users/blocked-networks")).status, 403);
+    const list = await gerente.get("/users/blocked-networks");
+    assert.equal(list.status, 200);
+    assert.equal(list.body.length, 1);
+    assert.equal(list.body[0].current, true);
+    assert.equal((await garcom.post("/users/blocked-networks/unblock", { ip: list.body[0].ip })).status, 403);
+    assert.equal((await gerente.post("/users/blocked-networks/unblock", { ip: list.body[0].ip })).status, 204);
+    assert.equal((await api.call("POST", "/auth/login", { username: "caixa", password: PASSWORD })).status, 200);
+    assert.equal((await gerente.post("/users/blocked-networks/unblock", { ip: list.body[0].ip })).status, 404);
+  } finally {
+    api.close();
+  }
+});
+
 test("login pela API: 429 com Retry-After depois de 5 senhas erradas", async () => {
   const api = await startApi();
   try {

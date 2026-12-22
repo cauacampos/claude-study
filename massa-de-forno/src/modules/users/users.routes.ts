@@ -40,6 +40,15 @@ export function usersRoutes(service: UsersService): Router {
   r.get("/", (_req, res) => {
     res.json(service.list());
   });
+  // Redes com o login bloqueado (muitas tentativas do mesmo lugar) e liberação pela gestão.
+  // Antes de "/:id", senão "blocked-networks" seria lido como id.
+  r.get("/blocked-networks", (req, res) => {
+    res.json(service.listBlockedNetworks(clientIp(req)));
+  });
+  r.post("/blocked-networks/unblock", (req, res) => {
+    service.unblockNetwork(req.body, currentUser(req));
+    res.status(204).end();
+  });
   r.get("/:id", (req, res) => {
     res.json(service.get(idParam.parse(req.params.id)));
   });

@@ -268,7 +268,8 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   senha, ativar/desativar). As regras da API aparecem na tela: só o dono cria ou altera outro
   dono, e ninguém muda o próprio perfil nem se desativa. Usuário desativado não entra.
   Botão de cadeado **Desbloquear login** em cada usuário (limpa as tentativas erradas; conta
-  de dono só pelo dono).
+  de dono só pelo dono). Abaixo, **Redes bloqueadas**: as redes com o login bloqueado por
+  muitas tentativas (a do próprio aparelho aparece como "esta rede") e o botão **Liberar**.
 - **Painel** (`/painel`, atualiza sozinho a cada 15 s):
   - indicadores: faturamento de hoje com a variação sobre ontem (só dono/gerente; para os
     outros, mesas ocupadas), pedidos em andamento (e quantos estão prontos) e aguardando
@@ -333,6 +334,15 @@ Regras de segurança:
     dono liberaria quem ataca de vários IPs). As falhas feitas de um aparelho conhecido também
     contam aqui (pegam o ataque espalhado), mas não barram o próprio aparelho.
   - **IP**: 20 falhas em 15 min bloqueiam o IP (maior porque a equipe sai pelo mesmo IP).
+    Como qualquer um no Wi-Fi do restaurante pode causar esse bloqueio (com nomes inventados),
+    a gestão o vê e libera: `GET /users/blocked-networks` (IP, até quando, e `current` = é a
+    rede de quem pergunta) e `POST /users/blocked-networks/unblock` `{ "ip": "..." }`, que
+    limpa o bloqueio do IP e os de usuário + IP dessa rede (os bloqueios por usuário ficam;
+    saem pelo desbloqueio do usuário; o de usuário + IP de uma conta de dono só sai se quem
+    libera é dono, como no desbloqueio). Só dono e gerente; a tela pede confirmação para liberar
+    uma rede que não é a do próprio aparelho. O IP aparece aqui só para segurança do login: fica
+    em memória, some quando o bloqueio vence (15 min) e não vai para log (entra no aviso de
+    privacidade da Etapa B). **Pendente (Etapa B)**: registrar quem liberou e quando.
   - **Aparelho conhecido**: todo login certo devolve um `deviceToken` (aleatório; a API guarda
     só o hash, ligado ao usuário). A tela o grava no `localStorage` (`mdf.device.<usuário>`;
     sair não apaga, porque sozinho ele não entra em nada), troca pelo novo a cada login certo
@@ -354,7 +364,7 @@ Regras de segurança:
   - **Desbloquear**: `POST /users/:id/unlock` (dono/gerente; conta de dono só pelo dono), ou o
     botão de cadeado na tela de Usuários, limpa os bloqueios por usuário, usuário + IP e
     usuário + aparelho. O bloqueio de um IP inteiro não é do usuário e fica (aparelho conhecido
-    já passa por cima dele). **Pendente (Etapa B)**: registrar quem desbloqueou e quando, na
+    já passa por cima dele; a gestão libera a rede em "Redes bloqueadas"). **Pendente (Etapa B)**: registrar quem desbloqueou e quando, na
     trilha de auditoria.
   - **Em memória** (escolha pela simplicidade, sem mudar o banco): contadores e aparelhos
     conhecidos zeram quando a API reinicia (todo mundo volta a ser "aparelho novo" até o
@@ -828,6 +838,8 @@ Simplificações a saber:
 | GET/POST | `/users` | listar / criar usuário (dono e gerente) |
 | GET/PATCH | `/users/:id` | ver / editar (nome, perfil, ativo, senha) |
 | POST | `/users/:id/unlock` | desbloquear o login (limpa as tentativas erradas; dono e gerente) |
+| GET | `/users/blocked-networks` | redes com o login bloqueado (IP, até quando, se é a rede de quem vê; dono e gerente) |
+| POST | `/users/blocked-networks/unblock` | liberar uma rede: `{ "ip": "10.0.0.9" }` (dono e gerente) |
 | GET/POST | `/ingredients` | listar (`?lowStock=true`) / criar insumo |
 | GET/PATCH | `/ingredients/:id` | ver / editar |
 | GET/POST | `/ingredients/:id/movements` | histórico / registrar entrada, saída, ajuste (aceita `unit`) |

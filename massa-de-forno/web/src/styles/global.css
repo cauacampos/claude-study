@@ -1058,6 +1058,46 @@ button {
   gap: 4px;
 }
 
+/* Redes bloqueadas (login) */
+.networks {
+  padding: 18px;
+  margin-top: 16px;
+}
+.networks__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.networks__head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 1.05rem;
+}
+.networks__list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.networks__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+}
+.networks__row + .networks__row {
+  border-top: 1px solid var(--border);
+}
+.networks__row strong {
+  overflow-wrap: anywhere;
+}
+.networks__chip {
+  margin-left: 8px;
+}
+
 .icon-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;

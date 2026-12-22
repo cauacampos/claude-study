@@ -346,6 +346,14 @@ export interface StaffUser extends User {
   createdAt: string;
 }
 
+/** Rede com o login bloqueado por muitas tentativas (GET /users/blocked-networks). */
+export interface BlockedNetwork {
+  ip: string;
+  lockedUntil: string;
+  /** É a rede deste aparelho (provavelmente o Wi-Fi do restaurante). */
+  current: boolean;
+}
+
 export interface ComboOption {
   productId: number;
   productName: string;

@@ -8,7 +8,7 @@ import {
   UnauthorizedError,
 } from "../../shared/errors.js";
 import { nowIso } from "../../shared/dates.js";
-import { BoundedMap } from "../../http/rate-limit.js";
+import { BoundedMap, ipKey } from "../../http/rate-limit.js";
 import {
   ROLES,
   type AuthUser,
@@ -114,6 +114,16 @@ export const changePasswordSchema = z.object({
   /** Aparelho atual: o único aparelho conhecido que continua valendo depois da troca. */
   deviceToken: z.string().max(100).optional(),
 });
+
+/** Rede (IP, ou faixa /64 no IPv6) com o login bloqueado por muitas falhas (ver `LOGIN_MAX_FAILURES_PER_IP`). */
+export interface BlockedNetwork {
+  ip: string;
+  lockedUntil: string;
+  /** É a rede de quem está vendo (provavelmente o Wi-Fi do restaurante). */
+  current: boolean;
+}
+
+export const unblockNetworkSchema = z.object({ ip: z.string().trim().min(1).max(64) });
 
 export interface User extends AuthUser {
   active: boolean;
@@ -320,6 +330,49 @@ export class UsersService {
     const keys = [...this.loginFailures.entries(), ...this.userFailures.entries()]
       .map(([k]) => k)
       .filter((k) => k === prefixes[0] || prefixes.slice(1).some((p) => k.startsWith(p)));
+    for (const k of keys) this.deleteFailure(k);
+  }
+
+  /**
+   * Redes com o login bloqueado agora (20 falhas em 15 min do mesmo IP, com qualquer nome de
+   * usuário). Só dono/gerente veem (rota em `users.routes.ts`); o IP serve só para a gestão
+   * reconhecer a rede do restaurante e liberá-la.
+   */
+  listBlockedNetworks(currentIp?: string): BlockedNetwork[] {
+    const now = this.now();
+    return [...this.loginFailures.entries()]
+      .filter(([k, v]) => k.startsWith("ip:") && v.lockedUntil > now)
+      .map(([k, v]) => ({
+        ip: k.slice(3),
+        lockedUntil: new Date(v.lockedUntil).toISOString(),
+        current: currentIp !== undefined && k.slice(3) === currentIp,
+      }))
+      .sort((a, b) => a.lockedUntil.localeCompare(b.lockedUntil));
+  }
+
+  /**
+   * Libera o login de uma rede (dono/gerente): limpa o bloqueio do IP e os bloqueios de
+   * usuário + IP dessa rede. Não mexe nos bloqueios por usuário (de qualquer rede): esses
+   * saem pelo desbloqueio do usuário (`unlock`). Mesma regra do `unlock`: o bloqueio usuário +
+   * IP de uma conta de dono só sai se quem libera é dono. Rede sem bloqueio: 404.
+   * TODO (Etapa B): registrar na trilha de auditoria quem liberou e quando.
+   */
+  unblockNetwork(input: z.input<typeof unblockNetworkSchema>, actor: AuthUser): void {
+    const raw = unblockNetworkSchema.parse(input).ip;
+    // Aceita o valor da lista (IPv4 ou "xxxx:xxxx:xxxx:xxxx::/64") ou um IP em outro formato.
+    const ip = ipKey(raw.replace(/\/64$/, ""));
+    if (!this.isLocked(`ip:${ip}`, this.now())) throw new AppError("Essa rede não está bloqueada", 404);
+    const owners =
+      actor.role === "dono"
+        ? new Set<string>()
+        : new Set((this.db.prepare("SELECT username FROM users WHERE role = 'dono'").all() as Row[]).map((r) => r.username));
+    const keys = [...this.loginFailures.entries()]
+      .map(([k]) => k)
+      .filter(
+        (k) =>
+          k === `ip:${ip}` ||
+          (k.startsWith("ui:") && k.endsWith(`|${ip}`) && !owners.has(k.slice(3, k.length - ip.length - 1))),
+      );
     for (const k of keys) this.deleteFailure(k);
   }
 
