@@ -649,7 +649,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   complemento, aniversário e observações. As **observações** são do atendimento (garçom e
   caixa veem e editam, ex.: "prefere sem cebola") e **não devem ter dado de saúde** (dado sensível na LGPD): alergia vai
   na observação do pedido. A tela mostra a dica "Não anote dados de saúde aqui; alergias vão na
-  observação do pedido" (`CUSTOMER_NOTES_HINT`).
+  observação do pedido" (`CUSTOMER_NOTES_HINT`). A API **não** filtra palavras: por decisão do
+  dono, a proteção é só o aviso na tela (filtro por palavra não pega tudo).
 - **Consentimentos** (`loyaltyConsentAt`, `marketingConsentAt`; null = sem consentimento):
   `POST /customers` aceita `loyaltyConsent` e `marketingConsent` (`true` grava a data de agora;
   sem eles, nada é marcado). Depois, `PUT /customers/:id/consents` `{ "loyalty": bool,
