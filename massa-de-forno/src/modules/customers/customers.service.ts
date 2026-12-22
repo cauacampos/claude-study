@@ -82,14 +82,21 @@ const L = CUSTOMER_LIMITS;
 
 /**
  * Garçom e caixa cadastram e corrigem nome, telefone, endereço e as observações do cliente.
- * E-mail, aniversário e ativar/desativar o cadastro são só da gestão (dono/gerente): 403.
+ * E-mail, aniversário, ativar/desativar o cadastro e marcar consentimento (fidelidade e
+ * marketing, também no cadastro) são só da gestão (dono/gerente): 403.
  */
-function assertStaffFields(viewer: AuthUser | undefined, d: { email?: unknown; birthDate?: unknown; active?: unknown }): void {
+function assertStaffFields(
+  viewer: AuthUser | undefined,
+  d: { email?: unknown; birthDate?: unknown; active?: unknown; loyaltyConsent?: unknown; marketingConsent?: unknown },
+): void {
   if (!isRestricted(viewer)) return;
   const blocked = [
     d.email !== undefined && "e-mail",
     d.birthDate !== undefined && "aniversário",
     d.active !== undefined && "ativar ou desativar o cadastro",
+    // `false` não marca nada (é o padrão): só marcar (`true`) é da gestão.
+    d.loyaltyConsent === true && "consentimento da fidelidade",
+    d.marketingConsent === true && "consentimento de marketing",
   ].filter(Boolean);
   if (blocked.length) throw new ForbiddenError(`Só dono ou gerente alteram: ${blocked.join(", ")}`);
 }

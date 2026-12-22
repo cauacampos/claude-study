@@ -653,7 +653,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   dono, a proteção é só o aviso na tela (filtro por palavra não pega tudo).
 - **Consentimentos** (`loyaltyConsentAt`, `marketingConsentAt`; null = sem consentimento):
   `POST /customers` aceita `loyaltyConsent` e `marketingConsent` (`true` grava a data de agora;
-  sem eles, nada é marcado). Depois, `PUT /customers/:id/consents` `{ "loyalty": bool,
+  sem eles, nada é marcado; marcar é só de dono/gerente: garçom e caixa recebem 403). Depois, `PUT /customers/:id/consents` `{ "loyalty": bool,
   "marketing": bool }` (dono/gerente) liga (mantém a data original se já estava ligado) ou
   desliga (apaga a data). Toda mudança entra na trilha de auditoria. Marketing só é registrado
   (o sistema não envia nada). Desligar a **fidelidade** apaga na hora os carimbos pendentes e os
@@ -680,8 +680,10 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
     observações do atendimento, ex.: "prefere sem cebola"). Nada de e-mail, aniversário,
     situação nem histórico. **O que podem alterar**: nome, telefone, endereço e observações
     (no PDV, ao escolher um cliente cadastrado, "Obs. do cliente" com Editar). **E-mail,
-    aniversário e ativar/desativar o cadastro são só de dono e gerente**: mandar `email`,
-    `birthDate` ou `active` como garçom ou caixa dá **403** e nada muda. Cliente **inativo** é como se não
+    aniversário, ativar/desativar o cadastro e marcar consentimento (fidelidade e marketing,
+    também ao cadastrar) são só de dono e gerente**: mandar `email`, `birthDate`, `active`,
+    `loyaltyConsent: true` ou `marketingConsent: true` como garçom ou caixa dá **403** e nada
+    muda (`false`, que não marca nada, é aceito). Cliente **inativo** é como se não
     existisse: 404 em `GET`/`PATCH /customers/:id` e em `/loyalty/customers/:id` (e
     `/rewards`). O cartão fidelidade (carimbos e prêmios) continua em
     `GET /loyalty/customers/:id`, para o resgate; a tela ainda não o mostra.

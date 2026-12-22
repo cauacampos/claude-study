@@ -816,6 +816,13 @@ test("clientes: garçom e caixa recebem só o contato de clientes ativos; gestã
       assert.equal((await u.patch(`/customers/${ana.id}`, { email: "outro@exemplo.test" })).status, 403, role);
       assert.equal((await u.patch(`/customers/${ana.id}`, { birthDate: null })).status, 403, role);
       assert.equal((await u.patch(`/customers/${ana.id}`, { active: false })).status, 403, role);
+      // Consentimento (fidelidade e marketing) só a gestão marca, inclusive no cadastro
+      assert.equal((await u.post("/customers", { name: "Com fidelidade", loyaltyConsent: true })).status, 403, role);
+      assert.equal((await u.post("/customers", { name: "Com marketing", marketingConsent: true })).status, 403, role);
+      assert.equal((await u.post("/customers", { name: `Sem marcar ${role}`, loyaltyConsent: false, marketingConsent: false })).status, 201, role);
+      // O 403 vem antes de gravar: nenhum cliente "Com ..." e nenhum consentimento na trilha
+      assert.equal(api.db.prepare("SELECT COUNT(*) AS n FROM customers WHERE name LIKE 'Com %'").get()!.n, 0);
+      assert.equal(api.services.audit.list({ action: "consentimento.fidelidade" }).total, 0);
       // Trilha: quem editou e quais campos (sem os valores)
       const log = api.services.audit.list({ action: "cliente.editar" }).items.find((e) => e.username === role && e.entityId === ana.id)!;
       assert.equal(log.username, role);
