@@ -9,7 +9,10 @@ import { choicesLabel, lineTotal, MAX_LINE_QUANTITY, unitPrice, type CartLine } 
 export const ORDER_TEXT_LIMITS = { customerName: 80, customerPhone: 20, deliveryAddress: 303, orderNotes: 300, itemNotes: 200 };
 /** Busca no cadastro de clientes: a API exige ao menos 3 letras ou números para garçom/caixa. */
 const MIN_CUSTOMER_SEARCH = 3;
+/** Mesmo limite da API (CUSTOMER_LIMITS.notes). */
+const CUSTOMER_NOTES_MAX = 300;
 import { Stepper } from "./Stepper";
+import { CUSTOMER_NOTES_HINT } from "../../lib/validation";
 
 /** Taxa de serviço padrão da conta da mesa (a conta pode mudar; o valor final sai na conta). */
 export const DEFAULT_SERVICE_FEE = 10;
@@ -320,6 +323,8 @@ function CustomerField({ form, set }: { form: OrderForm; set: (p: Partial<OrderF
   const [results, setResults] = useState<Customer[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // Cliente escolhido do cadastro (para mostrar e editar as observações dele).
+  const [picked, setPicked] = useState<Customer | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -353,6 +358,7 @@ function CustomerField({ form, set }: { form: OrderForm; set: (p: Partial<OrderF
       customerPhone: c.phone ?? "",
       deliveryAddress: [c.address, c.addressNotes].filter(Boolean).join(" - "),
     });
+    setPicked(c);
     setOpen(false);
   }
 
@@ -390,6 +396,7 @@ function CustomerField({ form, set }: { form: OrderForm; set: (p: Partial<OrderF
           Busca de clientes indisponível: {searchError}
         </small>
       )}
+      {form.customerId && picked?.id === form.customerId && <CustomerNotes customer={picked} onSaved={setPicked} />}
       {open && results.length > 0 && (
         <ul className="combobox__list" role="listbox">
           {results.map((c) => (
@@ -401,6 +408,82 @@ function CustomerField({ form, set }: { form: OrderForm; set: (p: Partial<OrderF
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Observações do cliente escolhido (ex.: "prefere sem cebola"). Garçom e caixa editam só
+ * isto do cadastro; e-mail e aniversário ficam com a gestão (regra da API).
+ */
+function CustomerNotes({ customer, onSaved }: { customer: Customer; onSaved: (c: Customer) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(customer.notes ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const notes = value.trim() || null;
+      const saved = await api<Customer>(`/customers/${customer.id}`, { method: "PATCH", body: { notes } });
+      onSaved(saved);
+      setEditing(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Não foi possível salvar");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!editing) {
+    return (
+      <div className="customer-notes">
+        <small>
+          <strong>Obs. do cliente:</strong> {customer.notes || <span className="muted">nenhuma</span>}
+        </small>
+        <button
+          type="button"
+          className="btn btn--small btn--ghost"
+          onClick={() => {
+            setValue(customer.notes ?? "");
+            setEditing(true);
+          }}
+        >
+          {customer.notes ? "Editar" : "Adicionar"}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="customer-notes customer-notes--edit">
+      <input
+        autoFocus
+        value={value}
+        maxLength={CUSTOMER_NOTES_MAX}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (!busy) void save();
+          }
+        }}
+        placeholder="ex.: prefere sem cebola"
+        aria-label="Observações do cliente"
+      />
+      <button type="button" className="btn btn--small btn--primary" disabled={busy} onClick={() => void save()}>
+        Salvar
+      </button>
+      <button type="button" className="btn btn--small btn--ghost" disabled={busy} onClick={() => setEditing(false)}>
+        Cancelar
+      </button>
+      <small className="muted customer-notes__hint">{CUSTOMER_NOTES_HINT}</small>
+      {error && (
+        <small className="field__error" role="alert">
+          {error}
+        </small>
       )}
     </div>
   );

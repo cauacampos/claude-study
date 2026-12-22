@@ -29,6 +29,8 @@ export const AUDIT_ACTIONS = [
   "desconto.conta",
   "caixa.abrir",
   "caixa.fechar",
+  "cliente.cadastrar",
+  "cliente.editar",
   "cliente.exportar",
   "cliente.anonimizar",
   "consentimento.fidelidade",

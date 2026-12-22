@@ -44,3 +44,12 @@ test("delivery com cliente cadastrado usa telefone e endereço do cadastro; hist
   assert.equal(h.averageTicketCents, 5400);
   assert.equal(h.openTabCents, 5000);
 });
+
+test("trilha do cliente: texto vazio no lugar de vazio não conta como alteração", () => {
+  const { s } = setup();
+  const c = s.customers.create({ name: "Rui Teste" });
+  s.customers.update(c.id, { address: "", notes: "" });
+  assert.equal(s.audit.list({ action: "cliente.editar" }).total, 0);
+  s.customers.update(c.id, { address: "Rua Um, 1" });
+  assert.deepEqual(s.audit.list({ action: "cliente.editar" }).items[0]!.details, { fields: ["endereço"] });
+});

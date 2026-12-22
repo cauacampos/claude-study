@@ -646,8 +646,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 
 ### Clientes
 - Cadastro com nome, telefone (guardado só com dígitos e único), e-mail, endereço de entrega,
-  complemento, aniversário e observações. As **observações** são internas da gestão (garçom e
-  caixa não as recebem) e **não devem ter dado de saúde** (dado sensível na LGPD): alergia vai
+  complemento, aniversário e observações. As **observações** são do atendimento (garçom e
+  caixa veem e editam, ex.: "prefere sem cebola") e **não devem ter dado de saúde** (dado sensível na LGPD): alergia vai
   na observação do pedido. A tela mostra a dica "Não anote dados de saúde aqui; alergias vão na
   observação do pedido" (`CUSTOMER_NOTES_HINT`).
 - **Consentimentos** (`loyaltyConsentAt`, `marketingConsentAt`; null = sem consentimento):
@@ -674,9 +674,13 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   cadastrado"; dono e gerente recebem também o nome e o id do cliente que já tem o número.
 - **O que cada perfil recebe** (minimização, LGPD), em todas as rotas de cliente (buscar, ver,
   cadastrar e editar):
-  - **Garçom e caixa**: só o que o atendimento usa: `id`, `name`, `phone`, `address` e
-    `addressNotes` (nome para chamar, telefone e endereço para o delivery). Nada de e-mail,
-    aniversário, observações, situação nem histórico. Cliente **inativo** é como se não
+  - **Garçom e caixa**: só o que o atendimento usa: `id`, `name`, `phone`, `address`,
+    `addressNotes` (nome para chamar, telefone e endereço para o delivery) e `notes` (as
+    observações do atendimento, ex.: "prefere sem cebola"). Nada de e-mail, aniversário,
+    situação nem histórico. **O que podem alterar**: nome, telefone, endereço e observações
+    (no PDV, ao escolher um cliente cadastrado, "Obs. do cliente" com Editar). **E-mail,
+    aniversário e ativar/desativar o cadastro são só de dono e gerente**: mandar `email`,
+    `birthDate` ou `active` como garçom ou caixa dá **403** e nada muda. Cliente **inativo** é como se não
     existisse: 404 em `GET`/`PATCH /customers/:id` e em `/loyalty/customers/:id` (e
     `/rewards`). O cartão fidelidade (carimbos e prêmios) continua em
     `GET /loyalty/customers/:id`, para o resgate; a tela ainda não o mostra.
@@ -965,7 +969,9 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   **ficha técnica** (`PUT /products/:id/recipe`, custo estimado antes e depois), **custo de
   insumo** digitado (`PATCH /ingredients/:id`, antes e depois), **taxa e prazo** de forma de
   pagamento (antes e depois), configuração da **fidelidade**, **QR da mesa** trocado (sem o
-  código), LGPD (exportar, anonimizar com motivo, consentimentos, retenção e trava da retenção)
+  código), **cadastro e edição de cliente** (quem fez e os nomes dos campos que mudaram, ex.:
+  "observações", nunca os valores), LGPD (exportar, anonimizar com motivo, consentimentos,
+  retenção e trava da retenção)
   e mudança do contato de privacidade (anterior e novo). **Sem dado pessoal de cliente** em
   `details`: só ids, valores, perfis e categorias (nada de nome, telefone, endereço, motivo
   digitado nem IP de cliente; o IP de rede liberada vai mascarado). `user_id` null = o próprio

@@ -1,3 +1,4 @@
+import { CUSTOMER_NOTES_HINT } from "../../lib/validation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -44,8 +45,6 @@ const TABS: { value: Tab; label: string; icon: typeof Users }[] = [
 /** Mesmos limites da API (PRIVACY_CONTACT_MAX e CUSTOMER_LIMITS). */
 const CONTACT_MAX = 120;
 const LIMITS = { name: 80, phone: 20, email: 120, address: 200, addressNotes: 100, notes: 300 };
-/** Mesmo texto da API (CUSTOMER_NOTES_HINT). */
-export const CUSTOMER_NOTES_HINT = "Não anote dados de saúde aqui; alergias vão na observação do pedido.";
 /** Prazo da trilha de auditoria (AUDIT_RETENTION_DAYS na API: 5 anos). */
 const AUDIT_RETENTION_YEARS = 5;
 /** Mesmo limite da API (ANONYMIZE_NOTE_MAX). */

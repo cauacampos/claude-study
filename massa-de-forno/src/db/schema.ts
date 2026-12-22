@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS customers (
   address        TEXT,             -- endereço de entrega padrão
   address_notes  TEXT,             -- complemento / ponto de referência
   birth_date     TEXT,             -- YYYY-MM-DD
-  notes          TEXT,             -- observação interna da gestão (sem dado de saúde: alergia vai na obs. do pedido)
+  notes          TEXT,             -- observação do atendimento; o salão vê e edita (sem dado de saúde: alergia vai na obs. do pedido)
   active         INTEGER NOT NULL DEFAULT 1,
   -- Consentimentos (LGPD): data em que o cliente aceitou; NULL = não aceitou (ou revogou).
   loyalty_consent_at    TEXT,

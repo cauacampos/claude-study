@@ -4782,3 +4782,37 @@ button {
     justify-content: center;
   }
 }
+
+/* PDV: observações do cliente escolhido (o salão edita) */
+.customer-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.customer-notes small {
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+
+.customer-notes--edit input {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.customer-notes--edit .field__error {
+  flex-basis: 100%;
+}
+
+.customer-notes__hint {
+  flex-basis: 100%;
+}

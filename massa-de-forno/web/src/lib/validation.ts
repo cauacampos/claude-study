@@ -17,3 +17,6 @@ export function passwordError(v: string, confirm?: string) {
   if (confirm !== undefined && v !== confirm) return "As senhas não conferem";
   return null;
 }
+
+/** Dica das observações do cliente; mesmo texto da API (CUSTOMER_NOTES_HINT). */
+export const CUSTOMER_NOTES_HINT = "Não anote dados de saúde aqui; alergias vão na observação do pedido.";

@@ -418,6 +418,8 @@ export interface Customer {
   phone: string | null;
   address: string | null;
   addressNotes: string | null;
+  /** Observações do atendimento (ex.: "prefere sem cebola"); o salão vê e edita. */
+  notes: string | null;
 }
 
 /** Cadastro completo do cliente (só dono/gerente recebem). */
@@ -488,6 +490,8 @@ export const AUDIT_ACTIONS = {
   "desconto.conta": "Desconto na conta",
   "caixa.abrir": "Caixa aberto",
   "caixa.fechar": "Caixa fechado",
+  "cliente.cadastrar": "Cliente cadastrado",
+  "cliente.editar": "Cadastro do cliente alterado",
   "cliente.exportar": "Dados do cliente exportados",
   "cliente.anonimizar": "Cliente anonimizado",
   "consentimento.fidelidade": "Consentimento da fidelidade",

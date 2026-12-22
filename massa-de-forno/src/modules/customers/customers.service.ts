@@ -47,7 +47,7 @@ export interface LoyaltyCleanup {
 
 /**
  * Dica para quem escreve as observações do cliente (a tela mostra a mesma frase): o campo é
- * interno da gestão e não deve guardar dado de saúde (dado sensível, art. 11 da LGPD).
+ * do atendimento (o salão vê e edita) e não deve guardar dado de saúde (dado sensível, art. 11 da LGPD).
  */
 export const CUSTOMER_NOTES_HINT = "Não anote dados de saúde aqui; alergias vão na observação do pedido.";
 
@@ -79,6 +79,41 @@ const phoneSchema = z
   .refine((p) => p.length >= 10 && p.length <= 13, "Telefone deve ter DDD + número (10 a 13 dígitos)");
 
 const L = CUSTOMER_LIMITS;
+
+/**
+ * Garçom e caixa cadastram e corrigem nome, telefone, endereço e as observações do cliente.
+ * E-mail, aniversário e ativar/desativar o cadastro são só da gestão (dono/gerente): 403.
+ */
+function assertStaffFields(viewer: AuthUser | undefined, d: { email?: unknown; birthDate?: unknown; active?: unknown }): void {
+  if (!isRestricted(viewer)) return;
+  const blocked = [
+    d.email !== undefined && "e-mail",
+    d.birthDate !== undefined && "aniversário",
+    d.active !== undefined && "ativar ou desativar o cadastro",
+  ].filter(Boolean);
+  if (blocked.length) throw new ForbiddenError(`Só dono ou gerente alteram: ${blocked.join(", ")}`);
+}
+
+const FIELD_LABEL = {
+  name: "nome",
+  phone: "telefone",
+  email: "e-mail",
+  address: "endereço",
+  addressNotes: "complemento",
+  birthDate: "aniversário",
+  notes: "observações",
+  active: "situação",
+} as const;
+
+const blank = (v: unknown) => (v === "" || v === undefined ? null : v);
+
+/** Nomes (em português) dos campos que mudam; `current` null = cadastro novo (campos preenchidos). */
+function changedFields(d: Partial<Record<keyof typeof FIELD_LABEL, unknown>>, current: Record<string, unknown> | null): string[] {
+  return (Object.keys(FIELD_LABEL) as (keyof typeof FIELD_LABEL)[])
+    // Texto vazio conta como vazio (null), dos dois lados: "" no lugar de null não é mudança.
+    .filter((k) => d[k] !== undefined && (current ? blank(d[k]) !== blank(current[k]) : blank(d[k]) !== null))
+    .map((k) => FIELD_LABEL[k]);
+}
 
 export const createCustomerSchema = z.object({
   name: z.string().trim().min(1).max(L.name),
@@ -160,7 +195,8 @@ export interface CustomerExport {
 
 /**
  * O que garçom e caixa recebem do cliente: só o que o atendimento usa (nome para chamar,
- * telefone e endereço para o delivery). Sem e-mail, nascimento, observações nem histórico.
+ * telefone e endereço para o delivery) e as observações do atendimento (o salão vê e edita).
+ * Sem e-mail, nascimento, situação nem histórico.
  * (Os pontos de fidelidade ficam em GET /loyalty/customers/:id; a tela ainda não os mostra.)
  */
 export interface CustomerContact {
@@ -169,6 +205,8 @@ export interface CustomerContact {
   phone: string | null;
   address: string | null;
   addressNotes: string | null;
+  /** Observações do atendimento (ex.: "prefere sem cebola"): o salão vê e edita. */
+  notes: string | null;
 }
 
 /** Detalhe do cliente (GET /customers/:id): gestão recebe tudo e o histórico. */
@@ -282,6 +320,7 @@ export class CustomersService {
   create(input: z.input<typeof createCustomerSchema>, viewer: AuthUser | undefined): Customer | CustomerContact;
   create(input: z.input<typeof createCustomerSchema>, viewer?: AuthUser): Customer | CustomerContact {
     const d = createCustomerSchema.parse(input);
+    assertStaffFields(viewer, d);
     if (d.phone) this.ensureUniquePhone(d.phone, viewer);
     const now = nowIso();
     return transaction(this.db, () => {
@@ -305,6 +344,9 @@ export class CustomersService {
           now,
         );
       const id = Number(lastInsertRowid);
+      // Trilha: quem cadastrou e quais campos vieram preenchidos (nunca os valores).
+      const fields = changedFields(d, null);
+      this.audit.record({ userId: viewer?.id ?? null, action: "cliente.cadastrar", entity: "cliente", entityId: id, details: { fields } });
       if (d.loyaltyConsent) this.recordConsent(id, "consentimento.fidelidade", true, viewer);
       if (d.marketingConsent) this.recordConsent(id, "consentimento.marketing", true, viewer);
       return this.get(id, viewer);
@@ -317,29 +359,37 @@ export class CustomersService {
   update(id: number, input: z.input<typeof updateCustomerSchema>, viewer?: AuthUser): Customer | CustomerContact {
     const d = updateCustomerSchema.parse(input);
     this.get(id, viewer); // 404 para garçom/caixa se o cliente está inativo
+    assertStaffFields(viewer, d);
     const c = this.get(id);
     // Anonimizado não volta: nem reativar, nem receber dados de novo (vira um cadastro novo).
     if (c.anonymizedAt) throw new ConflictError("Cliente anonimizado não pode ser alterado; cadastre-o de novo se ele voltar");
     if (d.phone && d.phone !== c.phone) this.ensureUniquePhone(d.phone, viewer);
     const pick = <T>(value: T | undefined, current: T) => (value === undefined ? current : value);
-    this.db
-      .prepare(
-        `UPDATE customers SET name = ?, phone = ?, email = ?, address = ?, address_notes = ?, birth_date = ?, notes = ?,
-                              active = ?, updated_at = ? WHERE id = ?`,
-      )
-      .run(
-        d.name ?? c.name,
-        pick(d.phone, c.phone),
-        pick(d.email, c.email),
-        pick(d.address, c.address),
-        pick(d.addressNotes, c.addressNotes),
-        pick(d.birthDate, c.birthDate),
-        pick(d.notes, c.notes),
-        (d.active ?? c.active) ? 1 : 0,
-        nowIso(),
-        id,
-      );
-    return this.get(id, viewer);
+    const fields = changedFields(d, c as unknown as Record<string, unknown>);
+    return transaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE customers SET name = ?, phone = ?, email = ?, address = ?, address_notes = ?, birth_date = ?, notes = ?,
+                                active = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(
+          d.name ?? c.name,
+          pick(d.phone, c.phone),
+          pick(d.email, c.email),
+          pick(d.address, c.address),
+          pick(d.addressNotes, c.addressNotes),
+          pick(d.birthDate, c.birthDate),
+          pick(d.notes, c.notes),
+          (d.active ?? c.active) ? 1 : 0,
+          nowIso(),
+          id,
+        );
+      // Trilha: quem editou e quais campos mudaram (nunca os valores: são dado pessoal).
+      if (fields.length) {
+        this.audit.record({ userId: viewer?.id ?? null, action: "cliente.editar", entity: "cliente", entityId: id, details: { fields } });
+      }
+      return this.get(id, viewer);
+    });
   }
 
   /**
@@ -714,7 +764,7 @@ function isRestricted(viewer?: AuthUser): boolean {
 
 function viewFor(c: Customer, viewer?: AuthUser): Customer | CustomerContact {
   if (!isRestricted(viewer)) return c;
-  return { id: c.id, name: c.name, phone: c.phone, address: c.address, addressNotes: c.addressNotes };
+  return { id: c.id, name: c.name, phone: c.phone, address: c.address, addressNotes: c.addressNotes, notes: c.notes };
 }
 
 function toCustomer(r: Row): Customer {

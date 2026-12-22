@@ -670,7 +670,7 @@ test("clientes: busca escapa curingas do LIKE, conta só letras/números e limit
     assert.equal(many.status, 200);
     assert.equal(many.body.length, 10);
     assert.ok(many.body.every((x: { name: string }) => x.name !== "Cliente Teste Inativo"));
-    assert.deepEqual(Object.keys(many.body[0]).sort(), ["address", "addressNotes", "id", "name", "phone"]);
+    assert.deepEqual(Object.keys(many.body[0]).sort(), ["address", "addressNotes", "id", "name", "notes", "phone"]);
     // Gestão vê todos, e os inativos quando pede
     assert.equal((await gerente.get("/customers?q=cliente&includeInactive=true")).body.length, 16);
     // Telefone: só com 8+ dígitos
@@ -784,7 +784,7 @@ test("clientes: garçom e caixa recebem só o contato de clientes ativos; gestã
     });
     const inativo = c.create({ name: "Bia Inativa", phone: "11988887777" });
     c.update(inativo.id, { active: false });
-    const contact = ["address", "addressNotes", "id", "name", "phone"];
+    const contact = ["address", "addressNotes", "id", "name", "notes", "phone"];
 
     for (const role of ["garcom", "caixa"] as const) {
       const u = await api.as(role);
@@ -799,11 +799,29 @@ test("clientes: garçom e caixa recebem só o contato de clientes ativos; gestã
       assert.equal((await u.patch(`/customers/${inativo.id}`, { name: "Outro" })).status, 404, role);
       assert.equal((await u.get(`/loyalty/customers/${ana.id}`)).status, 200, role);
       // Criar e editar devolvem só o contato
-      const created = await u.post("/customers", { name: `Novo ${role}`, email: `${role}@exemplo.test` });
+      const created = await u.post("/customers", { name: `Novo ${role}`, notes: "mesa perto da janela" });
       assert.equal(created.status, 201);
       assert.deepEqual(Object.keys(created.body).sort(), contact);
-      const edited = await u.patch(`/customers/${ana.id}`, { addressNotes: "casa 3" });
+      assert.equal(created.body.notes, "mesa perto da janela");
+      const createdLog = api.services.audit.list({ action: "cliente.cadastrar" }).items.find((e) => e.entityId === created.body.id)!;
+      assert.equal(createdLog.username, role);
+      assert.deepEqual(createdLog.details!.fields, ["nome", "observações"]);
+      assert.ok(!JSON.stringify(createdLog.details).includes("janela"), "valor não vai para a trilha");
+      const edited = await u.patch(`/customers/${ana.id}`, { addressNotes: "casa 3", notes: `gosta de mesa perto da janela (${role})` });
       assert.deepEqual(Object.keys(edited.body).sort(), contact);
+      assert.equal(edited.body.notes, `gosta de mesa perto da janela (${role})`);
+      // E-mail, aniversário e ativar/desativar: só a gestão (403, nada muda)
+      assert.equal((await u.post("/customers", { name: "Com email", email: `${role}@exemplo.test` })).status, 403, role);
+      assert.equal((await u.post("/customers", { name: "Com aniversário", birthDate: "1990-05-05" })).status, 403, role);
+      assert.equal((await u.patch(`/customers/${ana.id}`, { email: "outro@exemplo.test" })).status, 403, role);
+      assert.equal((await u.patch(`/customers/${ana.id}`, { birthDate: null })).status, 403, role);
+      assert.equal((await u.patch(`/customers/${ana.id}`, { active: false })).status, 403, role);
+      // Trilha: quem editou e quais campos (sem os valores)
+      const log = api.services.audit.list({ action: "cliente.editar" }).items.find((e) => e.username === role && e.entityId === ana.id)!;
+      assert.equal(log.username, role);
+      assert.equal(log.entityId, ana.id);
+      assert.ok((log.details!.fields as string[]).includes("observações"));
+      assert.ok(!JSON.stringify(log.details).includes("janela"), "valor não vai para a trilha");
     }
     assert.throws(() => c.history(ana.id, { id: 1, name: "x", username: "x", role: "caixa" }), /só dono ou gerente/);
 
@@ -811,7 +829,7 @@ test("clientes: garçom e caixa recebem só o contato de clientes ativos; gestã
     const full = (await gerente.get(`/customers/${ana.id}`)).body;
     assert.equal(full.email, "ana@exemplo.test");
     assert.equal(full.birthDate, "1990-01-01");
-    assert.equal(full.notes, "prefere sem cebola");
+    assert.equal(full.notes, "gosta de mesa perto da janela (caixa)"); // editada pelo salão
     assert.equal(full.history.purchases, 0);
     assert.equal((await gerente.get(`/customers/${inativo.id}`)).body.active, false);
     assert.equal((await gerente.get(`/loyalty/customers/${inativo.id}`)).status, 200);
