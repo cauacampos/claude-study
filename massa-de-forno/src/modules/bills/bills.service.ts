@@ -403,8 +403,17 @@ export class BillsService {
     });
   }
 
-  /** Separa uma mesa que tinha sido juntada (os pedidos feitos nela continuam nesta conta). */
-  detachTable(id: number, tableId: number): Bill {
+  /**
+   * Separa uma mesa que tinha sido juntada, desfazendo a junção: o que era dela volta para ela.
+   * - Se ela tinha conta própria antes de juntar (conta "unida" a esta), essa conta reabre com
+   *   as mesas, comandas, pagamentos e desconto que trouxe. Pagamento feito depois de juntar
+   *   numa comanda que volta vai junto (quem já pagou não paga de novo); pedido de uma comanda
+   *   que volta também vai junto, de qualquer mesa.
+   * - Senão, se houver pedido lançado nela, abre uma conta nova; sem pedido, ela fica livre.
+   * O resto pago nesta conta depois de juntar fica aqui; nenhuma das duas pode ficar com pago
+   * maior que o total (aí nada muda). Desconto que muda de conta entra na trilha.
+   */
+  detachTable(id: number, tableId: number, actorId: number | null = null): Bill {
     return transaction(this.db, () => {
       const bill = this.assertOpen(id);
       if (bill.tableId === tableId) {
@@ -412,9 +421,145 @@ export class BillsService {
       }
       const removed = this.db.prepare("DELETE FROM bill_tables WHERE bill_id = ? AND table_id = ?").run(id, tableId);
       if (!removed.changes) throw new AppError(`A mesa ${tableId} não está juntada a esta conta`);
-      this.deps.tables.writeStatus(tableId, "livre");
+
+      const prev = this.mergedBillOf(id, tableId);
+      const tableIds = [tableId];
+      let targetId: number | null = null;
+      if (prev) {
+        targetId = prev.id;
+        // Comanda que volta já paga com outra taxa de serviço mudaria o valor do que foi pago.
+        const fees = this.db.prepare("SELECT id, service_fee_percent AS fee FROM table_bills WHERE id IN (?, ?)").all(id, targetId) as {
+          id: number;
+          fee: number;
+        }[];
+        const paidTabBack = this.db
+          .prepare(
+            `SELECT 1 FROM receivables r JOIN bill_tabs t ON t.id = r.tab_id
+              WHERE r.bill_id = ? AND r.status <> 'cancelada' AND t.bill_id = ? AND t.origin_bill_id = ? LIMIT 1`,
+          )
+          .get(id, id, targetId);
+        if (paidTabBack && fees[0]?.fee !== fees[1]?.fee) {
+          throw new ConflictError(
+            "Não dá para separar: uma comanda desta mesa já foi paga e as duas contas têm taxa de serviço diferente. " +
+              "Iguale a taxa de serviço das contas antes de separar.",
+          );
+        }
+        const discountBefore = { into: this.discountOf(id), prev: prev.discountCents };
+        // Desconto próprio dela = o dela menos o das contas que tinham sido unidas a ela (essas
+        // continuam aqui e passam a ser "unidas" a esta conta).
+        const children = this.db
+          .prepare("SELECT COALESCE(SUM(discount_cents), 0) AS d FROM table_bills WHERE status = 'unida' AND merged_into_bill_id = ?")
+          .get(targetId) as { d: number };
+        const own = Math.max(0, prev.discountCents - children.d);
+        const back = Math.min(own, discountBefore.into);
+        this.db.prepare("UPDATE table_bills SET merged_into_bill_id = ? WHERE status = 'unida' AND merged_into_bill_id = ?").run(id, targetId);
+        this.db
+          .prepare("UPDATE table_bills SET status = 'aberta', merged_into_bill_id = NULL, closed_at = NULL, discount_cents = ? WHERE id = ?")
+          .run(back, targetId);
+        this.db.prepare("UPDATE table_bills SET discount_cents = discount_cents - ? WHERE id = ?").run(back, id);
+        // Contas do meio da cadeia (ela unida a X, X unida a esta) deixam de contar o desconto dela.
+        for (const x of prev.chain) {
+          const before = this.discountOf(x);
+          this.db.prepare("UPDATE table_bills SET discount_cents = MAX(0, discount_cents - ?) WHERE id = ?").run(prev.discountCents, x);
+          this.recordDiscount(x, before, this.discountOf(x), actorId);
+        }
+        // Mesas que vieram com ela voltam.
+        const extra = this.db.prepare("SELECT table_id FROM bill_tables WHERE bill_id = ? AND origin_bill_id = ?").all(id, targetId) as {
+          table_id: number;
+        }[];
+        for (const t of extra) {
+          this.db.prepare("DELETE FROM bill_tables WHERE bill_id = ? AND table_id = ?").run(id, t.table_id);
+          this.db.prepare("INSERT OR IGNORE INTO bill_tables (bill_id, table_id) VALUES (?, ?)").run(targetId, t.table_id);
+          tableIds.push(t.table_id);
+        }
+        // Comandas dela voltam. Pagamento de comanda segue a comanda; pagamento sem comanda
+        // segue a conta de onde veio.
+        this.db.prepare("UPDATE bill_tabs SET bill_id = ?, origin_bill_id = NULL WHERE bill_id = ? AND origin_bill_id = ?").run(targetId, id, targetId);
+        this.db
+          .prepare(
+            `UPDATE receivables SET bill_id = ?, origin_bill_id = NULL
+              WHERE bill_id = ? AND ((tab_id IS NULL AND origin_bill_id = ?) OR tab_id IN (SELECT id FROM bill_tabs WHERE bill_id = ?))`,
+          )
+          .run(targetId, id, targetId, targetId);
+        this.recordDiscount(id, discountBefore.into, discountBefore.into - back, actorId);
+        this.recordDiscount(targetId, discountBefore.prev, back, actorId);
+      }
+
+      const marks = tableIds.map(() => "?").join(",");
+      // Pedidos das mesas que voltam ou das comandas que voltam. Pedido de comanda que fica aqui
+      // e já tem pagamento fica onde foi pago (senão seria cobrado de novo na outra conta).
+      const orders = this.db
+        .prepare(
+          `SELECT id, status FROM orders o WHERE o.bill_id = ?
+             AND (o.table_id IN (${marks}) OR o.tab_id IN (SELECT id FROM bill_tabs WHERE bill_id = ?))
+             AND NOT (o.tab_id IS NOT NULL
+                      AND o.tab_id NOT IN (SELECT id FROM bill_tabs WHERE bill_id = ?)
+                      AND EXISTS (SELECT 1 FROM receivables r WHERE r.tab_id = o.tab_id AND r.status <> 'cancelada'))`,
+        )
+        .all(id, ...tableIds, targetId ?? -1, targetId ?? -1) as { id: number; status: string }[];
+      if (targetId === null && orders.some((o) => o.status !== "cancelado")) {
+        targetId = this.deps.tables.openBill(tableId, {}, actorId ?? bill.openedBy ?? null);
+      }
+      if (targetId !== null) {
+        const move = this.db.prepare(
+          `UPDATE orders SET bill_id = ?, updated_at = ?,
+                  tab_id = CASE WHEN tab_id IN (SELECT id FROM bill_tabs WHERE bill_id = ?) THEN tab_id ELSE NULL END
+            WHERE id = ?`,
+        );
+        for (const o of orders) move.run(targetId, nowIso(), targetId, o.id);
+      }
+      // Nenhum pedido desta conta fica apontando para comanda que foi embora.
+      this.db
+        .prepare("UPDATE orders SET tab_id = NULL WHERE bill_id = ? AND tab_id IS NOT NULL AND tab_id NOT IN (SELECT id FROM bill_tabs WHERE bill_id = ?)")
+        .run(id, id);
+      this.deps.tables.writeStatus(tableId, targetId !== null ? "ocupada" : "livre");
+      for (const check of targetId !== null ? [id, targetId] : [id]) {
+        const t = this.get(check).totals;
+        if (t.totalCents < t.paidCents) {
+          throw new ConflictError(
+            "Não dá para separar: já foi pago na conta juntada mais do que ficaria nela. " +
+              "Cancele o pagamento no financeiro ou feche a conta juntada antes de separar.",
+          );
+        }
+      }
       return this.get(id);
     });
+  }
+
+  /**
+   * A conta que a mesa tinha antes de ser juntada (status "unida", que deu nesta conta), com as
+   * contas do meio da cadeia (ela unida a X, X unida a esta).
+   */
+  private mergedBillOf(intoId: number, tableId: number): { id: number; discountCents: number; chain: number[] } | null {
+    const rows = this.db
+      .prepare("SELECT id, merged_into_bill_id, discount_cents FROM table_bills WHERE status = 'unida' AND table_id = ? ORDER BY id DESC")
+      .all(tableId) as { id: number; merged_into_bill_id: number | null; discount_cents: number }[];
+    for (const r of rows) {
+      const chain: number[] = [];
+      let at = r.merged_into_bill_id;
+      for (let hops = 0; at !== null && at !== intoId && hops < 20; hops++) {
+        const next = this.db.prepare("SELECT merged_into_bill_id FROM table_bills WHERE id = ? AND status = 'unida'").get(at) as
+          | { merged_into_bill_id: number | null }
+          | undefined;
+        chain.push(at);
+        at = next?.merged_into_bill_id ?? null;
+      }
+      if (at === intoId) return { id: r.id, discountCents: r.discount_cents, chain };
+      // Ou ainda tem mesa, comanda ou pagamento dela nesta conta (cadeia desfeita pela metade).
+      const hasItems = this.db
+        .prepare(
+          `SELECT 1 FROM receivables WHERE bill_id = ? AND origin_bill_id = ?
+           UNION ALL SELECT 1 FROM bill_tabs WHERE bill_id = ? AND origin_bill_id = ?
+           UNION ALL SELECT 1 FROM bill_tables WHERE bill_id = ? AND origin_bill_id = ? LIMIT 1`,
+        )
+        .get(intoId, r.id, intoId, r.id, intoId, r.id);
+      if (hasItems) return { id: r.id, discountCents: r.discount_cents, chain: [] };
+    }
+    return null;
+  }
+
+  private discountOf(id: number): number {
+    return (this.db.prepare("SELECT discount_cents FROM table_bills WHERE id = ?").get(id) as { discount_cents: number }).discount_cents;
   }
 
   /** Transfere a conta para outra mesa livre (ex.: clientes trocaram de mesa). */
@@ -550,11 +695,21 @@ export class BillsService {
   private mergeBill(intoId: number, fromId: number): void {
     const from = this.assertOpen(fromId);
     this.db.prepare("UPDATE orders SET bill_id = ? WHERE bill_id = ?").run(intoId, fromId);
-    this.db.prepare("UPDATE bill_tabs SET bill_id = ? WHERE bill_id = ?").run(intoId, fromId);
-    this.db.prepare("UPDATE receivables SET bill_id = ? WHERE bill_id = ?").run(intoId, fromId);
-    for (const t of from.tables) {
-      this.db.prepare("INSERT OR IGNORE INTO bill_tables (bill_id, table_id) VALUES (?, ?)").run(intoId, t.id);
-    }
+    // origin_bill_id guarda de onde vieram, para voltarem se a mesa for separada.
+    this.db
+      .prepare("UPDATE bill_tabs SET origin_bill_id = COALESCE(origin_bill_id, ?), bill_id = ? WHERE bill_id = ?")
+      .run(fromId, intoId, fromId);
+    this.db
+      .prepare("UPDATE receivables SET origin_bill_id = COALESCE(origin_bill_id, ?), bill_id = ? WHERE bill_id = ?")
+      .run(fromId, intoId, fromId);
+    // Mesas dela vêm junto, lembrando de onde vieram (voltam ao separar).
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO bill_tables (bill_id, table_id, origin_bill_id)
+         SELECT ?, table_id, COALESCE(origin_bill_id, ?) FROM bill_tables WHERE bill_id = ?`,
+      )
+      .run(intoId, fromId, fromId);
+    this.db.prepare("INSERT OR IGNORE INTO bill_tables (bill_id, table_id, origin_bill_id) VALUES (?, ?, ?)").run(intoId, from.tableId, fromId);
     this.db.prepare("DELETE FROM bill_tables WHERE bill_id = ?").run(fromId);
     // Desconto já dado na conta de origem continua valendo.
     if (from.totals.discountCents) {

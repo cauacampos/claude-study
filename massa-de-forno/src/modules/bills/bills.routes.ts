@@ -59,7 +59,7 @@ export function billsRoutes(service: BillsService): Router {
   });
   // Separar mesa juntada
   r.delete("/:id/tables/:tableId", allow(FLOOR), (req, res) => {
-    res.json(service.detachTable(idParam.parse(req.params.id), idParam.parse(req.params.tableId)));
+    res.json(service.detachTable(idParam.parse(req.params.id), idParam.parse(req.params.tableId), currentUser(req).id));
   });
   // Trocar a conta de mesa
   r.post("/:id/transfer", allow(FLOOR), (req, res) => {

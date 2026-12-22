@@ -227,7 +227,7 @@ function BillView({
           onClick={() =>
             void run(
               () => api(`/bills/${bill.id}/tables/${table.id}`, { method: "DELETE" }),
-              `Mesa ${table.number} separada: está livre de novo (os pedidos continuam na conta da mesa ${main.number}).`,
+              `Mesa ${table.number} separada: o que era dela voltou para ela.`,
             )
           }
         >
@@ -377,7 +377,7 @@ function BillView({
                     className="btn btn--small"
                     disabled={busy}
                     onClick={() =>
-                      void run(() => api(`/bills/${bill.id}/tables/${t.id}`, { method: "DELETE" }), `Mesa ${t.number} separada e livre de novo.`)
+                      void run(() => api(`/bills/${bill.id}/tables/${t.id}`, { method: "DELETE" }), `Mesa ${t.number} separada: o que era dela voltou para ela.`)
                     }
                   >
                     <Unlink size={14} aria-hidden /> Separar

@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -242,6 +242,7 @@ CREATE TABLE IF NOT EXISTS table_bills (
 CREATE TABLE IF NOT EXISTS bill_tables (
   bill_id   INTEGER NOT NULL REFERENCES table_bills(id),
   table_id  INTEGER NOT NULL REFERENCES tables(id),
+  origin_bill_id INTEGER REFERENCES table_bills(id), -- conta de onde veio ao juntar mesas (volta ao separar)
   PRIMARY KEY (bill_id, table_id)
 );
 
@@ -251,6 +252,7 @@ CREATE TABLE IF NOT EXISTS bill_tabs (
   bill_id      INTEGER NOT NULL REFERENCES table_bills(id),
   label        TEXT    NOT NULL, -- ex.: "João", "Comanda 12"
   customer_id  INTEGER REFERENCES customers(id),
+  origin_bill_id INTEGER REFERENCES table_bills(id), -- conta de onde veio ao juntar mesas (volta ao separar)
   created_at   TEXT    NOT NULL
 );
 
@@ -482,6 +484,7 @@ CREATE TABLE IF NOT EXISTS receivables (
   order_id        INTEGER REFERENCES orders(id),      -- pagamento de pedido de balcão/delivery
   bill_id         INTEGER REFERENCES table_bills(id), -- pagamento de conta de mesa
   tab_id          INTEGER REFERENCES bill_tabs(id),   -- pagamento de uma comanda individual
+  origin_bill_id  INTEGER REFERENCES table_bills(id), -- conta de onde veio ao juntar mesas (volta ao separar)
   customer_id     INTEGER REFERENCES customers(id),
   payment_method  TEXT    NOT NULL REFERENCES payment_methods(code),
   amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0), -- valor bruto pago pelo cliente

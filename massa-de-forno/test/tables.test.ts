@@ -81,18 +81,58 @@ test("juntar mesas: mesa livre entra na conta; mesa com conta tem a conta unida"
   const c = s.orders.create({ type: "mesa", tableId: mesa3.id, items: [{ productId: refrigerante.id }] });
   assert.equal(c.billId, a.billId);
 
-  // Separar a mesa 3: ela fica livre, os pedidos continuam na conta
+  // Separar desfaz a junção: o pedido lançado na mesa 3 volta para ela (conta nova)
   assert.throws(() => s.bills.detachTable(a.billId!, mesa1.id), /mesa principal/);
   const detached = s.bills.detachTable(a.billId!, mesa3.id);
-  assert.equal(s.tables.get(mesa3.id).status, "livre");
-  assert.equal(detached.orders.length, 3);
+  assert.equal(detached.orders.length, 2);
+  const mesa3Bill = s.tables.get(mesa3.id).openBillId!;
+  assert.equal(s.tables.get(mesa3.id).status, "ocupada");
+  assert.deepEqual(s.bills.get(mesa3Bill).orders.map((o) => o.id), [c.id]);
 
-  // Fechar a conta libera todas as mesas dela
-  for (const o of detached.orders) deliver(s, o.id);
-  const remaining = s.bills.get(a.billId!).totals.remainingCents;
-  s.bills.close(a.billId!, { payments: [{ method: "pix", amountCents: remaining }] });
-  assert.equal(s.tables.get(mesa1.id).status, "livre");
+  // Separar a mesa 2: a conta dela reabre com o pedido e o pagamento que já eram dela
+  const back = s.bills.detachTable(a.billId!, mesa2.id);
+  assert.deepEqual(back.orders.map((o) => o.id), [a.id]);
+  assert.equal(back.totals.paidCents, 0);
+  const mesa2Bill = s.bills.get(b.billId!);
+  assert.equal(mesa2Bill.status, "aberta");
+  assert.equal(mesa2Bill.mergedIntoBillId, null);
+  assert.deepEqual(mesa2Bill.orders.map((o) => o.id), [b.id]);
+  assert.equal(mesa2Bill.totals.paidCents, 100);
+  assert.equal(s.tables.get(mesa2.id).openBillId, b.billId);
+  assert.equal(s.tables.get(mesa2.id).status, "ocupada");
+  assert.deepEqual(back.tables.map((t) => t.number), [1]);
+
+  // Fechar cada conta libera a sua mesa
+  for (const id of [a.billId!, b.billId!, mesa3Bill]) {
+    for (const o of s.bills.get(id).orders) deliver(s, o.id);
+    const remaining = s.bills.get(id).totals.remainingCents;
+    s.bills.close(id, { payments: [{ method: "pix", amountCents: remaining }] });
+  }
+  for (const m of [mesa1, mesa2, mesa3]) assert.equal(s.tables.get(m.id).status, "livre");
+});
+
+test("separar mesa juntada livre e sem pedido: ela só fica livre", () => {
+  const { s, mesa1, mesa2, lasanha } = setup();
+  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: lasanha.id }] });
+  s.bills.joinTable(a.billId!, { tableId: mesa2.id });
+  const detached = s.bills.detachTable(a.billId!, mesa2.id);
+  assert.equal(detached.orders.length, 1);
   assert.equal(s.tables.get(mesa2.id).status, "livre");
+  assert.equal(s.tables.get(mesa2.id).openBillId, null);
+});
+
+test("separar mesa: o que foi pago depois de juntar fica na conta principal, sem passar do total", () => {
+  const { s, mesa1, mesa2, lasanha, refrigerante } = setup();
+  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: refrigerante.id }] });
+  const b = s.orders.create({ type: "mesa", tableId: mesa2.id, items: [{ productId: lasanha.id }] });
+  s.bills.joinTable(a.billId!, { tableId: mesa2.id });
+  // Pagaram quase tudo na conta juntada: separar deixaria a mesa 1 com pago maior que o total
+  const total = s.bills.get(a.billId!).totals.totalCents;
+  s.bills.pay(a.billId!, { payments: [{ method: "pix", amountCents: total - 100 }] });
+  assert.throws(() => s.bills.detachTable(a.billId!, mesa2.id), /Não dá para separar/);
+  // Nada mudou
+  assert.equal(s.bills.get(b.billId!).status, "unida");
+  assert.equal(s.bills.get(a.billId!).orders.length, 2);
 });
 
 test("transferir a conta de mesa e dividir a mesa movendo pedidos", () => {
@@ -114,4 +154,129 @@ test("transferir a conta de mesa e dividir a mesa movendo pedidos", () => {
   assert.deepEqual(to.orders.map((o) => o.id), [b.id]);
   assert.equal(to.tableNumber, 3);
   assert.equal(s.tables.get(mesa3.id).status, "ocupada");
+});
+
+test("separar mesa: comanda que volta leva os pedidos e o que já foi pago nela (sem cobrar duas vezes)", () => {
+  const { s, mesa1, mesa2, lasanha, refrigerante } = setup();
+  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: refrigerante.id }] });
+  const bill2 = s.bills.open(mesa2.id);
+  const fulano = s.bills.addTab(bill2.id, { label: "Fulano" }).parts.find((p) => p.tabId)!.tabId!;
+  const b = s.orders.create({ type: "mesa", tableId: mesa2.id, tabId: fulano, items: [{ productId: lasanha.id }] });
+  s.bills.joinTable(a.billId!, { tableId: mesa2.id });
+  // Depois de juntar: pedido lançado pela mesa 1 na comanda do Fulano, e o Fulano paga a dele
+  const c = s.orders.create({ type: "mesa", tableId: mesa1.id, tabId: fulano, items: [{ productId: refrigerante.id }] });
+  const part = s.bills.get(a.billId!).parts.find((p) => p.tabId === fulano)!;
+  s.bills.pay(a.billId!, { tabId: fulano, payments: [{ method: "pix", amountCents: part.totalCents }] });
+
+  const main = s.bills.detachTable(a.billId!, mesa2.id);
+  assert.deepEqual(main.orders.map((o) => o.id), [a.id]);
+  assert.equal(main.totals.paidCents, 0);
+  const back = s.bills.get(bill2.id);
+  assert.deepEqual(back.orders.map((o) => o.id).sort(), [b.id, c.id].sort());
+  const fulanoPart = back.parts.find((p) => p.tabId === fulano)!;
+  assert.equal(fulanoPart.paidCents, part.totalCents);
+  assert.equal(fulanoPart.remainingCents, 0);
+  // Nenhum pedido da mesa 1 aponta para comanda de outra conta
+  assert.ok(main.orders.every((o) => o.tabId === null));
+});
+
+test("separar mesa em cadeia: mesas, pedidos e desconto voltam para cada conta, com trilha", () => {
+  const { s, mesa1, mesa2, lasanha, refrigerante } = setup();
+  const mesa3 = s.tables.create({ number: 3, seats: 4 });
+  const mesa4 = s.tables.create({ number: 4, seats: 4 });
+  const joao = s.users.setup({ name: "Dono Teste", username: "dono", password: "senha-de-teste-123" });
+  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: lasanha.id }] });
+  const b = s.orders.create({ type: "mesa", tableId: mesa2.id, items: [{ productId: lasanha.id }] });
+  const c = s.orders.create({ type: "mesa", tableId: mesa3.id, items: [{ productId: lasanha.id }] });
+  s.bills.update(c.billId!, { discountCents: 100 });
+  s.bills.joinTable(c.billId!, { tableId: mesa4.id }); // a mesa 4 (livre) entra na conta da 3
+  const d = s.orders.create({ type: "mesa", tableId: mesa4.id, items: [{ productId: refrigerante.id }] });
+  s.bills.joinTable(b.billId!, { tableId: mesa3.id }); // conta da 3 unida à da 2
+  s.bills.joinTable(a.billId!, { tableId: mesa2.id }); // conta da 2 unida à da 1
+  assert.equal(s.bills.get(a.billId!).totals.discountCents, 100);
+  assert.deepEqual(s.bills.get(a.billId!).tables.map((t) => t.number), [1, 2, 3, 4]);
+
+  // Separar a mesa 3: a conta dela reabre com a mesa 4, o pedido da 4 e o desconto
+  const main = s.bills.detachTable(a.billId!, mesa3.id, joao.id);
+  assert.deepEqual(main.tables.map((t) => t.number), [1, 2]);
+  assert.equal(main.totals.discountCents, 0);
+  const back3 = s.bills.get(c.billId!);
+  assert.equal(back3.status, "aberta");
+  assert.deepEqual(back3.tables.map((t) => t.number), [3, 4]);
+  assert.deepEqual(back3.orders.map((o) => o.id).sort(), [c.id, d.id].sort());
+  assert.equal(back3.totals.discountCents, 100);
+  assert.equal(s.tables.get(mesa4.id).openBillId, c.billId);
+
+  // Separar a mesa 2: a conta dela reabre sem desconto (o desconto era da 3)
+  s.bills.detachTable(a.billId!, mesa2.id, joao.id);
+  const back2 = s.bills.get(b.billId!);
+  assert.equal(back2.status, "aberta");
+  assert.deepEqual(back2.orders.map((o) => o.id), [b.id]);
+  assert.equal(back2.totals.discountCents, 0);
+  assert.equal(s.bills.get(a.billId!).totals.discountCents, 0);
+
+  // A troca de desconto ficou na trilha, com quem separou
+  const log = s.audit.list({ action: "desconto.conta" }).items.filter((e) => e.username === "dono");
+  assert.deepEqual(
+    log.map((e) => [e.entityId, e.details]).sort(),
+    // A conta 1 perde o desconto que voltou para a 3 (que já guardava os seus 100), e a conta
+    // do meio (mesa 2) deixa de contá-lo
+    [
+      [a.billId, { fromCents: 100, toCents: 0 }],
+      [b.billId, { fromCents: 100, toCents: 0 }],
+    ].sort(),
+  );
+});
+
+test("separar mesa em cadeia: pagamento de comanda segue a comanda, não a conta de origem", () => {
+  const { s, mesa1, mesa2, lasanha, refrigerante } = setup();
+  const mesa4 = s.tables.create({ number: 4, seats: 4 });
+  const c = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: lasanha.id }] });
+  const b = s.orders.create({ type: "mesa", tableId: mesa2.id, items: [{ productId: lasanha.id }] });
+  const billD = s.bills.open(mesa4.id);
+  const ana = s.bills.addTab(billD.id, { label: "Ana" }).parts.find((p) => p.tabId)!.tabId!;
+  const d = s.orders.create({ type: "mesa", tableId: mesa4.id, tabId: ana, items: [{ productId: refrigerante.id }] });
+  s.bills.joinTable(b.billId!, { tableId: mesa4.id }); // D unida a B
+  const anaTotal = s.bills.get(b.billId!).parts.find((p) => p.tabId === ana)!.totalCents;
+  s.bills.pay(b.billId!, { tabId: ana, payments: [{ method: "pix", amountCents: anaTotal }] }); // Ana paga dentro de B
+  s.bills.joinTable(c.billId!, { tableId: mesa2.id }); // B unida a C
+
+  // Separar a mesa 2: B reabre sem levar o pagamento da Ana (a comanda dela fica em C)
+  s.bills.detachTable(c.billId!, mesa2.id);
+  assert.equal(s.bills.get(b.billId!).totals.paidCents, 0);
+  const anaPart = s.bills.get(c.billId!).parts.find((p) => p.tabId === ana)!;
+  assert.deepEqual(anaPart.orderIds, [d.id]);
+  assert.equal(anaPart.remainingCents, 0);
+});
+
+test("separar mesa: pedido numa comanda já paga que fica na conta não muda de conta", () => {
+  const { s, mesa1, mesa2, lasanha, refrigerante } = setup();
+  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: lasanha.id }] });
+  const b = s.orders.create({ type: "mesa", tableId: mesa2.id, items: [{ productId: lasanha.id }] });
+  s.bills.joinTable(a.billId!, { tableId: mesa2.id });
+  const joao = s.bills.addTab(a.billId!, { label: "João" }).parts.find((p) => p.tabId)!.tabId!;
+  const pizza = s.orders.create({ type: "mesa", tableId: mesa2.id, tabId: joao, items: [{ productId: refrigerante.id }] });
+  const joaoTotal = s.bills.get(a.billId!).parts.find((p) => p.tabId === joao)!.totalCents;
+  s.bills.pay(a.billId!, { tabId: joao, payments: [{ method: "pix", amountCents: joaoTotal }] });
+
+  const main = s.bills.detachTable(a.billId!, mesa2.id);
+  // O pedido pago do João (lançado pela mesa 2) fica na conta onde foi pago
+  assert.deepEqual(main.orders.map((o) => o.id).sort(), [a.id, pizza.id].sort());
+  assert.equal(main.parts.find((p) => p.tabId === joao)!.remainingCents, 0);
+  // A mesa 2 volta só com o que é dela e não paga a pizza de novo
+  assert.deepEqual(s.bills.get(b.billId!).orders.map((o) => o.id), [b.id]);
+});
+
+test("separar mesa: comanda já paga com taxa de serviço diferente é recusada", () => {
+  const { s, mesa1, mesa2, lasanha } = setup();
+  const a = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: lasanha.id }] });
+  s.bills.update(a.billId!, { serviceFeePercent: 0 });
+  const bill2 = s.bills.open(mesa2.id);
+  const fulano = s.bills.addTab(bill2.id, { label: "Fulano" }).parts.find((p) => p.tabId)!.tabId!;
+  s.orders.create({ type: "mesa", tableId: mesa2.id, tabId: fulano, items: [{ productId: lasanha.id }] });
+  s.bills.joinTable(a.billId!, { tableId: mesa2.id });
+  const part = s.bills.get(a.billId!).parts.find((p) => p.tabId === fulano)!;
+  s.bills.pay(a.billId!, { tabId: fulano, payments: [{ method: "pix", amountCents: part.totalCents }] });
+  assert.throws(() => s.bills.detachTable(a.billId!, mesa2.id), /taxa de serviço diferente/);
+  assert.equal(s.bills.get(bill2.id).status, "unida");
 });

@@ -638,8 +638,27 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   fazer parte da conta. Se ela tiver conta aberta, aquela conta é **unida** a esta: pedidos,
   comandas, pagamentos já feitos e mesas vêm junto, e a conta antiga fica com status `unida`.
   Pedido lançado em qualquer mesa juntada cai na mesma conta.
-- **Separar**: `DELETE /bills/:id/tables/3` libera uma mesa juntada (os pedidos continuam na
-  conta). A mesa principal não se separa: transfira a conta.
+- **Separar**: `DELETE /bills/:id/tables/3` **desfaz a junção** da mesa 3: o que era dela volta
+  para ela.
+  - Se ela tinha conta própria antes de juntar (a conta `unida`), essa conta **reabre** com as
+    mesas, comandas, pagamentos e o desconto que trouxe (`origin_bill_id` em `bill_tables`,
+    `bill_tabs` e `receivables` guarda de onde vieram). Pedido de uma comanda que volta vai junto,
+    mesmo lançado por outra mesa, e pagamento feito nessa comanda depois de juntar também
+    (quem já pagou não paga de novo): pagamento de comanda segue a comanda; pagamento sem
+    comanda segue a conta de onde veio. Pedido numa comanda que fica e já tem pagamento fica
+    onde foi pago. Em junções em cadeia, cada mesa separada devolve só o que era dela (uma mesa
+    extra de uma conta juntada ganha conta própria só com os pedidos dela; o resto volta quando
+    a mesa principal daquela conta for separada).
+  - Se ela não tinha conta e há pedido lançado nela, abre uma conta nova.
+  - Com pedido, a mesa fica **ocupada**; sem pedido, **livre**.
+  - O que foi pago na conta juntada depois de juntar (fora das comandas que voltam) fica na
+    conta principal; se alguma das duas ficar com pago maior que o total, a separação é
+    recusada e nada muda, com uma mensagem dizendo o que fazer (cancelar o pagamento no
+    financeiro ou fechar a conta juntada antes). Também é recusada se uma comanda que volta já
+    foi paga e as duas contas têm taxa de serviço diferente (iguale a taxa antes).
+  - Desconto que muda de conta (inclusive nas contas do meio de uma cadeia) entra na trilha
+    (`desconto.conta`) com quem separou.
+  - A mesa principal não se separa: transfira a conta.
 - **Transferir**: `POST /bills/:id/transfer {"toTableId":5}` muda a conta para outra mesa livre.
 - **Dividir a mesa**: `POST /bills/:id/move-orders {"orderIds":[4,5],"toTableId":6}` move pedidos
   para a conta de outra mesa (abre uma se ela estiver livre), para pagarem separado.
