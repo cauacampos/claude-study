@@ -12,11 +12,18 @@ const WINDOWS = [3, 7, 15, 30];
 /** Lotes vencidos e que vencem logo: para usar primeiro ou dar baixa. */
 export function ExpiringTab({ switcher }: { switcher: ReactNode }) {
   const [days, setDays] = useState(7);
-  const loader = useCallback(
-    async () => ({ days, batches: await api<Batch[]>("/ingredients/batches/expiring", { query: { days: String(days) } }) }),
-    [days],
-  );
-  const { data: result, error, refresh } = usePolling(loader, 60_000);
+  // Janela da última busca que falhou: um erro antigo não vale para a janela nova.
+  const [errorDays, setErrorDays] = useState<number | null>(null);
+  const loader = useCallback(async () => {
+    try {
+      return { days, batches: await api<Batch[]>("/ingredients/batches/expiring", { query: { days: String(days) } }) };
+    } catch (e) {
+      setErrorDays(days);
+      throw e;
+    }
+  }, [days]);
+  const { data: result, error: lastError, refresh } = usePolling(loader, 60_000);
+  const error = lastError && errorDays === days ? lastError : null;
   // Enquanto a janela nova não chega, não mostra a lista da antiga com o texto da nova.
   const data = result && result.days === days ? result.batches : null;
   const [discarding, setDiscarding] = useState<Batch | null>(null);
