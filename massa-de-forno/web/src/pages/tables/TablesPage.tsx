@@ -79,8 +79,7 @@ export function TablesPage() {
   if (view === "qr") {
     return (
       <div className="page">
-        <ViewSwitch view={view} onChange={setView} />
-        <TableQrPage />
+        <TableQrPage viewSwitch={<ViewSwitch view={view} onChange={setView} />} />
       </div>
     );
   }

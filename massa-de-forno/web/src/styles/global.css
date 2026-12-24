@@ -2621,7 +2621,7 @@ button {
   padding-bottom: 104px;
 }
 
-.table-order > .alert--ok {
+.table-order > .alert {
   margin-bottom: 16px;
 }
 
@@ -2840,6 +2840,11 @@ button {
   gap: 6px;
 }
 
+.qr-card__order {
+  flex: 1 0 100%;
+  height: 40px;
+}
+
 /* Impressão: só os cartões, 3 por linha, sem botões nem menu. */
 @media print {
   .topbar,
@@ -2848,6 +2853,7 @@ button {
   .qr-page__intro,
   .tables-view-switch,
   .qr-card__actions,
+  .qr-card .chip,
   .qr-card--off {
     display: none !important;
   }
@@ -3484,7 +3490,8 @@ button {
     gap: 10px;
   }
 
-  .tables-page .page__head .btn {
+  .tables-page .page__head .btn,
+  .qr-page .page__head .btn {
     width: auto;
   }
 }

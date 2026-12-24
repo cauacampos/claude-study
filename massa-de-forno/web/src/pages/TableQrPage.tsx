@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
-import { Copy, Printer, QrCode, RefreshCw } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Copy, Printer, QrCode, RefreshCw, ShoppingCart } from "lucide-react";
 import { api } from "../api/client";
 import type { TableQrCode } from "../api/types";
 import { Modal } from "../components/Modal";
 
-/** Link que o QR code abre (o código secreto identifica a mesa). */
-const linkFor = (token: string) => `${window.location.origin}/mesa/${token}`;
+/** Tela de pedir da mesa (o código secreto identifica a mesa). */
+const pathFor = (token: string) => `/mesa/${token}`;
+/** Link que o QR code abre. */
+const linkFor = (token: string) => `${window.location.origin}${pathFor(token)}`;
 
-/** QR codes das mesas para imprimir (dono/gerente): o cliente aponta a câmera e pede. */
-export function TableQrPage() {
+/**
+ * QR codes das mesas para imprimir (dono/gerente): o cliente aponta a câmera e pede.
+ * `viewSwitch` é o seletor Salão/QR codes: fica no cabeçalho, do mesmo tamanho que no Salão.
+ */
+export function TableQrPage({ viewSwitch }: { viewSwitch: ReactNode }) {
   const [codes, setCodes] = useState<TableQrCode[] | null>(null);
   const [images, setImages] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -46,10 +52,11 @@ export function TableQrPage() {
     setBusy(true);
     setError(null);
     try {
-      await api(`/tables/${c.tableId}/qr-code`, { method: "POST" });
+      const fresh = await api<TableQrCode>(`/tables/${c.tableId}/qr-code`, { method: "POST" });
+      // O código novo já vem na resposta: o cartão nunca fica com o QR e o link que pararam de funcionar.
+      setCodes((all) => all?.map((x) => (x.tableId === fresh.tableId ? fresh : x)) ?? null);
       setConfirm(null);
       setNotice(`Mesa ${c.number}: código novo. Imprima o QR de novo; o antigo parou de funcionar.`);
-      load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não foi possível trocar o código");
     } finally {
@@ -74,18 +81,26 @@ export function TableQrPage() {
         <h1>
           <QrCode size={24} aria-hidden /> QR codes das mesas
         </h1>
-        <button type="button" className="btn btn--primary" onClick={() => window.print()} disabled={!codes?.length}>
-          <Printer size={18} aria-hidden /> Imprimir
-        </button>
+        <div className="tables-page__tools">
+          {viewSwitch}
+          <button type="button" className="btn btn--small" onClick={() => window.print()} disabled={!codes?.length}>
+            <Printer size={16} aria-hidden /> Imprimir
+          </button>
+        </div>
       </header>
       <p className="muted qr-page__intro">
         Cole um em cada mesa. O cliente aponta a câmera, vê o cardápio e faz o pedido; ele aparece no PDV para o
         garçom confirmar.
       </p>
+      <p className="muted qr-page__intro">
+        <strong>Pedir por esta mesa</strong> abre essa mesma tela aqui, para a equipe anotar o pedido.{" "}
+        <strong>Não entregue este aparelho ao cliente</strong>: ele está com o seu login aberto.
+      </p>
       {local && (
         <p className="alert qr-page__intro">
           Você está usando o sistema em <strong>{window.location.host}</strong>: esse endereço só abre neste computador.
           Para os celulares dos clientes, abra o sistema pelo endereço da rede (ou o do site) antes de imprimir.
+          Enquanto isso, use <strong>Pedir por esta mesa</strong>.
         </p>
       )}
       {notice && (
@@ -119,7 +134,21 @@ export function TableQrPage() {
               )}
               <p className="qr-card__hint">Aponte a câmera para ver o cardápio e pedir</p>
               {c.status === "inativa" && <span className="chip">Mesa inativa: o QR não funciona</span>}
+              {c.status === "reservada" && <span className="chip chip--warn">Reservada: abra no Salão</span>}
               <div className="qr-card__actions">
+                {/* Mesmo endereço do QR, para pedir por este aparelho quando o celular não abre.
+                    Inativa e reservada (sem conta aberta) não recebem pedido pelo QR. */}
+                {(c.status === "livre" || c.status === "ocupada") && (
+                  <Link
+                    to={pathFor(c.qrToken)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn--small btn--primary qr-card__order"
+                    aria-label={`Pedir por esta mesa: mesa ${c.number} (abre em outra aba)`}
+                  >
+                    <ShoppingCart size={14} aria-hidden /> Pedir por esta mesa
+                  </Link>
+                )}
                 <button type="button" className="btn btn--small" onClick={() => void copy(c)}>
                   <Copy size={14} aria-hidden /> Copiar link
                 </button>
