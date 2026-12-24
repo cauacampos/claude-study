@@ -407,18 +407,19 @@ export class CustomersService {
   history(id: number, viewer?: AuthUser): CustomerHistory {
     if (isRestricted(viewer)) throw new ForbiddenError("Histórico de compras do cliente: só dono ou gerente");
     this.get(id);
+    // O "+" impede o SQLite de buscar pelo status (quase tudo é venda paga): vai pelo cliente.
     const sales = this.db
       .prepare(
         `SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS total, MAX(closed_at) AS last FROM (
            SELECT o.id, o.closed_at, (SELECT COALESCE(SUM(amount_cents), 0) FROM receivables r
                                       WHERE r.order_id = o.id AND r.status != 'cancelada') AS total
-           FROM orders o WHERE o.customer_id = ? AND o.status = 'fechado' AND o.type != 'mesa'
+           FROM orders o WHERE o.customer_id = ? AND +o.status = 'fechado' AND o.type != 'mesa'
            UNION ALL
            SELECT b.id, b.closed_at, (SELECT COALESCE(SUM(amount_cents), 0) FROM receivables r
                                       WHERE r.bill_id = b.id AND r.status != 'cancelada') AS total
            FROM table_bills b
-           WHERE b.status = 'paga'
-             AND (b.customer_id = ? OR EXISTS (SELECT 1 FROM orders o WHERE o.bill_id = b.id AND o.customer_id = ?))
+           WHERE +b.status = 'paga'
+             AND b.id IN (SELECT id FROM table_bills WHERE customer_id = ? UNION SELECT bill_id FROM orders WHERE customer_id = ?)
          )`,
       )
       .get(id, id, id) as Row;
@@ -719,22 +720,24 @@ export class CustomersService {
   /**
    * Retenção: clientes ainda não anonimizados cuja última venda paga ligada a eles (pedido de
    * balcão/delivery fechado, conta de mesa paga dele ou com pedido dele, ou pagamento ligado a
-   * ele) — ou o cadastro, se nunca compraram — é anterior a `cutoffIso`.
+   * ele) — ou o cadastro, se nunca compraram — é anterior a `cutoffIso`. A última venda de todos
+   * sai numa passada só: procurar cliente por cliente prendia a API por minutos com o histórico
+   * grande (a retenção roda ao subir e a cada 24 h).
    */
   retentionCandidates(cutoffIso: string): number[] {
     return (
       this.db
         .prepare(
           `SELECT c.id FROM customers c
-           WHERE c.anonymized_at IS NULL AND COALESCE(
-             (SELECT MAX(x) FROM (
-                SELECT MAX(o.closed_at) AS x FROM orders o WHERE o.customer_id = c.id AND o.status = 'fechado' AND o.type != 'mesa'
-                UNION ALL SELECT MAX(b.closed_at) FROM table_bills b WHERE b.customer_id = c.id AND b.status = 'paga'
-                UNION ALL SELECT MAX(b.closed_at) FROM table_bills b
-                  WHERE b.status = 'paga' AND EXISTS (SELECT 1 FROM orders o WHERE o.bill_id = b.id AND o.customer_id = c.id)
-                UNION ALL SELECT MAX(r.created_at) FROM receivables r WHERE r.customer_id = c.id AND r.status != 'cancelada'
-             )),
-             c.created_at) < ?
+           LEFT JOIN (
+             SELECT customer_id, MAX(at) AS last FROM (
+               SELECT customer_id, closed_at AS at FROM orders WHERE status = 'fechado' AND type != 'mesa'
+               UNION ALL SELECT customer_id, closed_at FROM table_bills WHERE status = 'paga'
+               UNION ALL SELECT o.customer_id, b.closed_at FROM orders o JOIN table_bills b ON b.id = o.bill_id WHERE +b.status = 'paga'
+               UNION ALL SELECT customer_id, created_at FROM receivables WHERE status != 'cancelada'
+             ) WHERE customer_id IS NOT NULL GROUP BY customer_id
+           ) sale ON sale.customer_id = c.id
+           WHERE c.anonymized_at IS NULL AND COALESCE(sale.last, c.created_at) < ?
            ORDER BY c.id`,
         )
         .all(cutoffIso) as Row[]

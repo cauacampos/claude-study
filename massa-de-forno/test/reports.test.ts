@@ -205,7 +205,7 @@ test("no máximo dois relatórios longos por vez; os curtos não esperam e quem 
   assert.deepEqual(done.slice(0, 3).sort(), ["a: 2", "b: 2", "hoje"]);
   assert.deepEqual(done.slice(3), ["c: AbortError", "d: AbortError"]);
 
-  // Dois desistiram na fila: se um deles não devolvesse a vaga, este ficaria esperando para sempre.
+  // Dois desistiram na fila: se as duas vagas se perdessem, este ficaria esperando para sempre.
   assert.equal((await reports.summary({ all: "true" })).sales.closedSales, 2);
   const turns = new Turns(1);
   const leave = await turns.enter();

@@ -45,6 +45,10 @@ senha `massa123` — só para desenvolvimento).
 
 Outros comandos: `npm test` (testes), `npm run typecheck` (checagem de tipos).
 
+A API é um processo só: uma consulta que varre uma tabela grande prende todas as telas. Por isso as
+buscas do dia a dia usam índice (`src/db/schema.ts`), e `test/indexes.test.ts` falha se uma delas
+passar a varrer uma tabela que cresce com o histórico. Bancos antigos ganham os índices ao subir.
+
 **Cookie da sessão (`COOKIE_SECURE`)**. As telas entram por um cookie `HttpOnly`
 (ver "Login e permissões"). Em produção, com https, rode a API com `COOKIE_SECURE=true`: o
 cookie ganha `Secure` e o navegador só o manda por https. Sem https (desenvolvimento, rede
