@@ -194,7 +194,7 @@ test("no máximo dois relatórios longos por vez; os curtos não esperam e quem 
   const done: string[] = [];
   const stop = new AbortController();
   const long = ["a", "b", "c", "d"].map((name) =>
-    reports.summary({ all: "true" }, name === "c" ? stop.signal : undefined).then(
+    reports.summary({ all: "true" }, name === "c" || name === "d" ? stop.signal : undefined).then(
       (r) => done.push(`${name}: ${r.sales.closedSales}`),
       (err: Error) => done.push(`${name}: ${err.name}`),
     ),
@@ -203,9 +203,9 @@ test("no máximo dois relatórios longos por vez; os curtos não esperam e quem 
   const today = reports.summary().then(() => done.push("hoje"));
   await Promise.all([...long, today]);
   assert.deepEqual(done.slice(0, 3).sort(), ["a: 2", "b: 2", "hoje"]);
-  assert.deepEqual(done.slice(3), ["c: AbortError", "d: 2"]);
+  assert.deepEqual(done.slice(3), ["c: AbortError", "d: AbortError"]);
 
-  // Um relatório que falha devolve a vaga: mais dois ainda passam.
+  // Dois desistiram na fila: se um deles não devolvesse a vaga, este ficaria esperando para sempre.
   assert.equal((await reports.summary({ all: "true" })).sales.closedSales, 2);
   const turns = new Turns(1);
   const leave = await turns.enter();
