@@ -822,6 +822,7 @@ function describeEntity(entity: string, id: number | null) {
 }
 
 const DETAIL_LABEL: Record<string, string> = {
+  requiresCustomer: "exige cliente",
   from: "de",
   to: "para",
   fromCents: "de",

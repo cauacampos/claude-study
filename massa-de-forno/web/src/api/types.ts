@@ -592,7 +592,7 @@ export const AUDIT_ACTIONS = {
   "produto.preco": "Preço de produto alterado",
   "produto.receita": "Ficha técnica alterada",
   "insumo.custo": "Custo de insumo alterado",
-  "pagamento.forma": "Taxa/prazo de forma de pagamento",
+  "pagamento.forma": "Forma de pagamento (taxa, prazo ou exige cliente)",
   "fidelidade.config": "Configuração da fidelidade",
   "mesa.qr": "QR code da mesa trocado",
 } as const;

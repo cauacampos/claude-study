@@ -232,6 +232,16 @@ test("pedido online: desconto do cupom acompanha os itens e não come a gorjeta"
   const trilha = s.audit.list({}).items.filter((e) => e.action === "desconto.pedido" && e.entityId === a.id);
   assert.equal(trilha.length, 2, "cada mudança automática do desconto fica na trilha");
 
+  // Cupom de uso único fica reservado ao pedido mesmo abaixo do mínimo (senão seria usado 2x)
+  s.online.saveCoupon(null, { code: "SO1", kind: "fixed", value: 1000, minOrderCents: 5000, maxUses: 1 }, dono);
+  const r1 = s.online.create({ ...cliente, customerPhone: "11 93333-0000", type: "retirada", items: [{ productId: lasanha.id }, { productId: refrigerante.id }], couponCode: "SO1" });
+  const l1 = s.orders.get(r1.id).items.find((i) => i.productId === lasanha.id)!;
+  assert.equal(s.orders.removeItem(r1.id, l1.id).totals.discountCents, 0);
+  assert.throws(
+    () => s.online.create({ ...cliente, customerPhone: "11 92222-0000", type: "retirada", items: [{ productId: lasanha.id }], couponCode: "SO1" }),
+    /inválido ou expirado/,
+  );
+
   // Percentual: pôr item aumenta o desconto
   const b = s.online.create({ ...cliente, customerPhone: "11 96666-0000", type: "retirada", items: [{ productId: lasanha.id }], couponCode: "DEZ" });
   assert.equal(b.discountCents, 500);
@@ -310,4 +320,45 @@ test("API HTTP: pedido online sem login, limites e gestão só para dono/gerente
   } finally {
     api.close();
   }
+});
+
+test("retenção do pedido do site: Pix + fiado guarda o nome só na dívida, até ser quitada", () => {
+  const { s, lasanha, db } = setup();
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha-de-teste-123" });
+  const p = s.online.create({ ...cliente, customerName: "Duda Misto", type: "retirada", items: [{ productId: lasanha.id }] });
+  s.orders.send(p.id);
+  const total = s.orders.get(p.id).totals.totalCents;
+  s.orders.close(p.id, {
+    payments: [
+      { method: "pix", amountCents: 1000 },
+      { method: "fiado", amountCents: total - 1000 },
+    ],
+  });
+  const recs = () =>
+    db.prepare("SELECT r.id, r.payment_method AS m, r.customer_name AS name FROM receivables r WHERE order_id = ? ORDER BY r.id").all(p.id) as {
+      id: number;
+      m: string;
+      name: string | null;
+    }[];
+  const at = Date.now() + 91 * 86_400_000;
+  assert.equal(s.privacy.runRetention(dono, { force: true }, at).onlineOrdersCleared, 1);
+  assert.deepEqual(
+    recs().map((r) => [r.m, r.name]),
+    [
+      ["pix", null],
+      ["fiado", "Duda Misto"],
+    ],
+  );
+  assert.equal((db.prepare("SELECT customer_name FROM orders WHERE id = ?").get(p.id) as { customer_name: string }).customer_name, "Duda Misto");
+  // Segunda rodada: nada novo
+  assert.equal(s.privacy.runRetention(dono, { force: true }, at + 86_400_000).onlineOrdersCleared, 0);
+
+  // Perdoou o fiado (com motivo): a próxima rodada tira o nome de tudo e o motivo vira "(removido)"
+  const fiado = recs().find((r) => r.m === "fiado")!;
+  s.receivables.cancel(fiado.id, { reason: "Duda mudou de cidade" }, dono);
+  assert.equal(s.privacy.runRetention(dono, { force: true }, at + 2 * 86_400_000).onlineOrdersCleared, 1);
+  assert.ok(recs().every((r) => r.name === null));
+  const motivo = db.prepare("SELECT cancel_reason FROM receivables WHERE id = ?").get(fiado.id) as { cancel_reason: string };
+  assert.equal(motivo.cancel_reason, "(removido)");
+  assert.equal((db.prepare("SELECT customer_name FROM orders WHERE id = ?").get(p.id) as { customer_name: string | null }).customer_name, null);
 });

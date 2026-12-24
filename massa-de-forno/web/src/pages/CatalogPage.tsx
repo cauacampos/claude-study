@@ -31,6 +31,10 @@ export function CatalogPage() {
   const [recent, setRecent] = useState<OnlineOrder[]>([]);
   // Há algo deste cliente guardado no aparelho (dados lembrados ou links de pedidos)?
   const [stored, setStored] = useState(hasDeviceData);
+  // Pôs algo no carrinho (que fica guardado): o botão "Esquecer" aparece.
+  useEffect(() => {
+    if (cart.length > 0) setStored(true);
+  }, [cart.length]);
 
   const load = useCallback(() => {
     setError(null);

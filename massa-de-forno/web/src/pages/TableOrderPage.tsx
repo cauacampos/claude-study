@@ -133,7 +133,9 @@ export function TableOrderPage() {
           })),
         },
       });
-      localStorage.setItem("mdf.mesa.nome", name.trim());
+      // Nome vazio não fica guardado (nada a lembrar).
+      if (name.trim()) localStorage.setItem("mdf.mesa.nome", name.trim());
+      else localStorage.removeItem("mdf.mesa.nome");
       setMyIds([...myIds, order.id]);
       setCart([]);
       setNotes("");

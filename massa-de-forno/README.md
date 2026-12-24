@@ -626,7 +626,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   - **pedido mínimo** sobre os itens (sem a taxa); site **pausado** ou delivery/retirada
     desligados recusam o pedido;
   - **cupom**: código sem diferenciar maiúsculas; inválido, desativado, vencido (`validUntil`
-    é o último dia) ou esgotado (`maxUses`, contam os pedidos não cancelados em que o desconto valeu) → "Cupom inválido ou
+    é o último dia) ou esgotado (`maxUses`, contam os pedidos não cancelados com o cupom, mesmo os que ficaram abaixo do mínimo depois: o cupom continua reservado para eles) → "Cupom inválido ou
     expirado"; abaixo do mínimo do cupom avisa o valor (e conta como tentativa errada no limite). O desconto é % dos itens (arredondado) ou
     valor fixo (até o valor dos itens) e vai para o `discount_cents` do pedido. As condições
     do cupom (tipo, valor, mínimo) ficam guardadas no pedido: mudar o cupom depois não mexe em
@@ -1106,7 +1106,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
     (viram "(removido)"), troco, o código de acompanhamento e o nome copiado para a conta a
     receber, com o motivo de cancelamento dela (o pedido, os valores e a venda ficam); pedido com
     **fiado em aberto** guarda só nome e telefone de quem deve até a conta ser paga ou cancelada
-    (perdoada) — o resto sai já. Enquanto houver conta em aberto numa forma que exige cliente,
+    (perdoada) — o resto sai já; no pagamento misto (ex.: Pix + fiado), o nome fica só na conta do
+    fiado em aberto e sai das outras. Enquanto houver conta em aberto numa forma que exige cliente,
     ela não pode deixar de exigir (e mudar isso vai para a trilha);
   - **trava** (a referência são as rodadas registradas desde a última **forçada**, que reinicia
     a referência; assim um relógio adiantado uma vez não trava para sempre):

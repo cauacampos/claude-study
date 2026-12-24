@@ -74,7 +74,10 @@ export interface RetentionResult {
   failed: number;
   auditPurged: number;
   sessionsPurged: number;
-  /** Pedidos online encerrados que tiveram nome, telefone e endereço apagados. */
+  /**
+   * Pedidos do site limpos nesta rodada (inclui os com fiado em aberto, que só guardam nome e
+   * telefone de quem deve; esses entram de novo na conta quando a dívida acaba e o contato sai).
+   */
   onlineOrdersCleared: number;
   /**
    * A trava segurou a rodada (nada foi feito). Na execução manual, o dono manda `{ force: true }`
@@ -165,7 +168,11 @@ export class PrivacyService {
     const REST_LEFT = `(delivery_address IS NOT NULL OR tracking_code IS NOT NULL OR notes IS NOT NULL
                   OR change_for_cents IS NOT NULL OR COALESCE(cancel_reason, '(removido)') != '(removido)'
                   OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = orders.id
-                             AND (i.notes IS NOT NULL OR COALESCE(i.cancel_reason, '(removido)') != '(removido)')))`;
+                             AND (i.notes IS NOT NULL OR COALESCE(i.cancel_reason, '(removido)') != '(removido)'))
+                  OR EXISTS (SELECT 1 FROM receivables r JOIN payment_methods m ON m.code = r.payment_method
+                             WHERE r.order_id = orders.id
+                               AND (COALESCE(r.cancel_reason, '(removido)') != '(removido)'
+                                    OR (r.customer_name IS NOT NULL AND NOT (r.status = 'pendente' AND m.requires_customer = 1)))))`;
     const rows = this.db
       .prepare(
         `SELECT id, ${OPEN_FIADO} AS fiado FROM orders
@@ -186,16 +193,20 @@ export class PrivacyService {
       `UPDATE order_items SET notes = NULL,
          cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE '(removido)' END WHERE order_id = ?`,
     );
+    // Na conta a receber, o nome só fica na que é a dívida em aberto (fiado pendente).
     const clearReceivables = this.db.prepare(
-      `UPDATE receivables SET customer_name = NULL,
+      `UPDATE receivables SET
+         customer_name = CASE WHEN status = 'pendente'
+           AND (SELECT requires_customer FROM payment_methods m WHERE m.code = payment_method) = 1
+           THEN customer_name ELSE NULL END,
          cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE '(removido)' END WHERE order_id = ?`,
     );
     for (const { id, fiado } of rows) {
       clearRest.run(id);
       clearItems.run(id);
+      clearReceivables.run(id);
       if (fiado) continue; // quem deve: nome e telefone ficam até pagar ou ser perdoado
       clearContact.run(id);
-      clearReceivables.run(id);
     }
     return rows.length;
   }
