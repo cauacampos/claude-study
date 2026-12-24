@@ -99,6 +99,6 @@ export function shortMoney(cents: number) {
   const r = cents / 100;
   const short = (n: number) => n.toLocaleString("pt-BR", { maximumFractionDigits: n < 10 ? 1 : 0 });
   if (r >= 999_500) return `${short(r / 1_000_000)} mi`;
-  if (r >= 1000) return `${short(r / 1000)} mil`;
+  if (r >= 999.5) return `${short(r / 1000)} mil`;
   return `R$ ${Math.round(r).toLocaleString("pt-BR")}`;
 }
