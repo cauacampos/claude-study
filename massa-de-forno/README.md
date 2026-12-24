@@ -1013,8 +1013,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - **Quitar** (`POST /payables/:id/pay`, só dono/gerente): `{ "method": "pix", "paidAmountCents":
   15200, "paidDate": "2026-12-23", "reference": "E2E...", "notes": "..." }`. Forma obrigatória
   (`pix`, `boleto`, `transferencia`, `cartao`, `dinheiro_caixa`, `dinheiro`, `outros`); valor
-  pago padrão = valor da conta (maior = juros/multa, menor = desconto); data padrão = hoje, nunca
-  no futuro; comprovante até 100 e observação até 300 caracteres. Guarda quem registrou
+  pago padrão = valor da conta (maior = juros/multa, menor = desconto), **sem limite** de quanto
+  pode passar ou faltar; data padrão = hoje, **sem limite** de quão antiga, mas nunca no futuro; comprovante até 100 e observação até 300 caracteres. Guarda quem registrou
   (`paid_by`) e quando (`paid_at`). **`dinheiro_caixa`** exige caixa aberto e sai da gaveta como
   **sangria** (não passa do dinheiro que há nela) com descrição neutra ("Pagamento de conta a
   pagar #N": o caixa vê a gaveta, e o texto da conta pode ter nome e salário); a conta guarda a
