@@ -117,7 +117,7 @@ export function PrivacyNoticePage() {
           <section>
             <h2>Por quanto tempo</h2>
             <p>
-              Se você ficar <strong>{period} sem comprar</strong>, o seu cadastro é anonimizado automaticamente: nome,
+              Se você ficar <strong>{period} sem comprar nem abrir conta em mesa</strong>, o seu cadastro é anonimizado automaticamente: nome,
               telefone, endereço e os demais dados de contato são apagados e os pontos da fidelidade saem. As vendas ficam
               registradas sem identificar você, porque a lei manda guardar os registros financeiros.
             </p>

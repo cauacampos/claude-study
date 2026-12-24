@@ -630,10 +630,10 @@ function RetentionTab() {
       <h2>Retenção dos dados</h2>
       <ul className="privacy-rules">
         <li>
-          Cliente <strong>sem compra há {days ?? 365} dias</strong> (ou, se nunca comprou, cadastrado há mais tempo que isso) é
+          Cliente <strong>sem compra nem conta em mesa há {days ?? 365} dias</strong> (ou, se nunca comprou, cadastrado há mais tempo que isso) é
           anonimizado: o contato sai, as vendas ficam.
         </li>
-        <li>Quem tem fiado (ou outra forma que exige cliente) em aberto, ou pedido em andamento, é pulado até acertar.</li>
+        <li>Quem tem fiado (ou outra forma que exige cliente) em aberto, ou pedido ou conta de mesa em andamento, é pulado até acertar.</li>
         <li>
           Pedido do site (delivery ou retirada): nome, telefone, endereço e observações saem <strong>90 dias</strong> depois do
           fim do pedido, ou <strong>30 dias</strong> depois se ele foi cancelado antes de ir para a cozinha. Com fiado em aberto,
