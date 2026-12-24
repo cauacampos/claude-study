@@ -1122,9 +1122,10 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   primeiro, com `username` e `userName` de quem fez (do próprio registro); datas no fuso do
   restaurante; `pageSize` até 200 (padrão 50). Devolve `{ items, total, page, pageSize }`.
 - **Retenção** (`PrivacyService.runRetention`):
-  - clientes cuja última venda paga ligada a eles (pedido de balcão/delivery fechado, conta de
-    mesa paga dele ou com comanda ou pedido dele, ou pagamento ligado a ele; conta juntada a
-    outra vale pela conta final) — ou, se nunca compraram, o cadastro — tem mais de **365 dias**
+  - clientes cuja última venda ligada a eles (pedido de balcão/delivery fechado, conta de mesa
+    encerrada dele ou com comanda ou pedido dele, ou pagamento ligado a ele; conta juntada a
+    outra vale pela conta final, e conta que ficou vazia porque os pedidos mudaram de mesa conta
+    como visita) — ou, se nunca compraram, o cadastro — tem mais de **365 dias**
     (`CUSTOMER_RETENTION_DAYS`) são anonimizados com a mesma
     função do pedido do titular (motivo `retencao`); quem tem conta pendente em forma que exige
     cliente (fiado), ou pedido, comanda ou conta de mesa em andamento, é pulado; cadastro com

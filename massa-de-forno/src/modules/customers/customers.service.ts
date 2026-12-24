@@ -727,12 +727,14 @@ export class CustomersService {
   }
 
   /**
-   * Retenção: clientes ainda não anonimizados cuja última venda paga ligada a eles (pedido de
-   * balcão/delivery fechado, conta de mesa paga dele ou com comanda ou pedido dele, ou pagamento
-   * ligado a ele) — ou o cadastro, se nunca compraram — é anterior a `cutoffIso`. Cadastro mais
-   * novo que o corte nunca entra. Conta juntada a outra vale pela conta final. A última venda de todos
-   * sai numa passada só: procurar cliente por cliente prendia a API por minutos com o histórico
-   * grande (a retenção roda ao subir e a cada 24 h).
+   * Retenção: clientes ainda não anonimizados cuja última venda ligada a eles (pedido de
+   * balcão/delivery fechado, conta de mesa encerrada dele ou com comanda ou pedido dele, ou
+   * pagamento ligado a ele) — ou o cadastro, se nunca compraram — é anterior a `cutoffIso`.
+   * - Cadastro mais novo que o corte nunca entra.
+   * - Conta juntada a outra vale pela conta final.
+   * - Conta cancelada conta como visita: ela fecha vazia quando os pedidos vão para outra mesa.
+   * A última venda de todos sai numa passada só: procurar cliente por cliente prendia a API por
+   * minutos com o histórico grande (a retenção roda ao subir e a cada 24 h).
    */
   retentionCandidates(cutoffIso: string): number[] {
     return (
@@ -752,9 +754,9 @@ export class CustomersService {
            LEFT JOIN (
              SELECT customer_id, MAX(at) AS last FROM (
                SELECT customer_id, closed_at AS at FROM orders WHERE status = 'fechado' AND type != 'mesa'
-               UNION ALL SELECT l.customer_id, b.closed_at FROM link l JOIN table_bills b ON b.id = l.bill_id WHERE +b.status = 'paga'
+               UNION ALL SELECT l.customer_id, b.closed_at FROM link l JOIN table_bills b ON b.id = l.bill_id WHERE +b.status IN ('paga','cancelada')
                UNION ALL SELECT l.customer_id, b.closed_at FROM link l JOIN merged m ON m.id = l.bill_id
-                 JOIN table_bills b ON b.id = m.into_id WHERE +b.status = 'paga'
+                 JOIN table_bills b ON b.id = m.into_id WHERE +b.status IN ('paga','cancelada')
                UNION ALL SELECT customer_id, created_at FROM receivables WHERE status != 'cancelada'
              ) WHERE customer_id IS NOT NULL GROUP BY customer_id
            ) sale ON sale.customer_id = c.id

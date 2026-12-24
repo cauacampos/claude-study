@@ -1078,3 +1078,24 @@ test("retenção não anonimiza quem está na mesa só pela comanda ou por conta
   db.prepare("UPDATE table_bills SET closed_at = ? WHERE id = ?").run(new Date(Date.now() - 500 * DAY).toISOString(), third.billId!);
   assert.deepEqual(s.customers.retentionCandidates(cutoff), [ana, beto]);
 });
+
+test("retenção não anonimiza quem mudou de mesa: a conta que ficou vazia hoje conta como visita", () => {
+  const { s, db, lasanha, mesa1, mesa2 } = setup();
+  const old = (name: string) => {
+    const c = s.customers.create({ name });
+    db.prepare("UPDATE customers SET created_at = ? WHERE id = ?").run(new Date(Date.now() - 800 * DAY).toISOString(), c.id);
+    return c.id;
+  };
+  const [ana, beto] = [old("Ana Conta"), old("Beto Comanda")];
+  const o = s.orders.create({ type: "mesa", tableId: mesa1.id, items: [{ productId: lasanha.id }] });
+  s.bills.update(o.billId!, { customerId: ana });
+  s.bills.addTab(o.billId!, { label: "Beto", customerId: beto });
+  s.bills.moveOrders(o.billId!, { orderIds: [o.id], toTableId: mesa2.id });
+  assert.match(s.customers.anonymizeBlocker(ana)!, /em andamento/); // a conta vazia ainda está aberta
+  s.bills.close(o.billId!, {}); // sem nada a cobrar, fecha como cancelada
+  assert.equal(s.bills.get(o.billId!).status, "cancelada");
+  s.privacy.runRetention(null);
+  assert.deepEqual([ana, beto].map((id) => s.customers.get(id).anonymizedAt), [null, null]);
+  // O pedido do titular não fica preso: com a conta encerrada, dá para anonimizar.
+  assert.equal(s.customers.anonymizeBlocker(ana), null);
+});
