@@ -234,9 +234,11 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   - **Formas de pagamento**: taxa, prazo (D+N, na hora ou data informada), se entra na gaveta
     e se exige cliente. Dono e gerente cadastram (o código não muda depois), editam e desativam.
 - **Relatórios** (`/relatorios`, só dono e gerente), em abas. As quatro primeiras usam o
-  período escolhido no topo (hoje, ontem, 7 ou 30 dias, este mês, mês passado ou datas à
-  escolha; o "hoje" é o dia no fuso do restaurante — `VITE_APP_TIMEZONE` no build da tela, padrão
-  `America/Sao_Paulo`, igual ao `APP_TIMEZONE` da API; no máximo um ano):
+  período escolhido no topo (hoje, ontem, 7 ou 30 dias, este mês, mês passado, **todo o período**
+  ou datas à escolha; o "hoje" é o dia no fuso do restaurante — `VITE_APP_TIMEZONE` no build da
+  tela, padrão `America/Sao_Paulo`, igual ao `APP_TIMEZONE` da API). **Todo o período** vai do
+  primeiro registro do sistema até hoje, sem limite, e a tela mostra as duas datas; as datas à
+  escolha continuam limitadas a um ano:
   - **Vendas**: faturamento (com líquido e taxas), número de vendas, ticket médio e contas
     vencidas; barras por canal e por forma de pagamento; vendas por hora (o pico) e média por
     dia da semana; estoque abaixo do mínimo;
@@ -1159,8 +1161,13 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 ### Relatórios
 - Todos usam o **fuso do restaurante** (`APP_TIMEZONE`, padrão `America/Sao_Paulo`): uma venda
   fechada às 22h30 conta naquele dia, mesmo que em UTC já seja o dia seguinte.
-- Período por `?from=AAAA-MM-DD&to=AAAA-MM-DD` (padrão: hoje; máximo de um ano). Uma
-  **venda** = uma conta de mesa paga ou um pedido de balcão/delivery pago.
+- Período por `?from=AAAA-MM-DD&to=AAAA-MM-DD` (padrão: hoje; máximo de um ano) ou `?all=true`:
+  do primeiro registro (pedido, conta de mesa ou estoque) até hoje, sem limite; aí a média por
+  dia da semana conta a partir da primeira venda. `GET /reports/period?all=true` diz as datas.
+  O DRE continua por mês (ou from/to). Uma **venda** = uma conta de mesa paga ou um pedido de
+  balcão/delivery pago.
+- As vendas do período são carregadas em lote (`BillsService.getSales`, `OrdersService.getMany`):
+  buscar uma por uma travava a API inteira em períodos longos.
 - Só dono/gerente.
 
 | Relatório | O que mostra |
@@ -1291,7 +1298,8 @@ Simplificações a saber:
 | POST | `/cash/close` | fechar com o dinheiro contado |
 | GET | `/cash/sessions` · `/cash/sessions/:id` | histórico de caixas |
 | GET | `/reports/summary?from=&to=` | vendas (conta de mesa paga = 1 venda), financeiro e estoque baixo |
-| GET | `/reports/products` · `/cmv` · `/sales-by-time` · `/waiters` · `/prep-times` · `/losses` | relatórios do período (`?from=&to=`) |
+| GET | `/reports/products` · `/cmv` · `/sales-by-time` · `/waiters` · `/prep-times` · `/losses` | relatórios do período (`?from=&to=` ou `?all=true`) |
+| GET | `/reports/period?all=true` | as datas do período (de quando até quando) |
 | GET | `/reports/dre?month=AAAA-MM` | DRE simplificado |
 | GET | `/reports/cash-flow?days=30` | fluxo de caixa projetado |
 | GET/PUT | `/loyalty/settings` | ver / configurar a fidelidade |

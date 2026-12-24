@@ -1,8 +1,7 @@
 import type { ProductRanking } from "../../api/types";
 import { money } from "../../lib/format";
 import { BarList, ReportState, Stat } from "./charts";
-import { pct, useReport } from "./period";
-import type { Range } from "./ReportsPage";
+import { pct, useReport, type Range } from "./period";
 
 interface Cmv {
   productRevenueCents: number;

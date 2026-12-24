@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deliver, setup } from "./helpers.js";
 import { addDays, localParts, today } from "../src/shared/dates.js";
+import { openDatabase } from "../src/db/connection.js";
+import { createServices } from "../src/services.js";
 
 /** Cenário: uma mesa (garçom, 2 lasanhas, Pix) e um balcão (caixa, lasanha + refri, crédito). */
 function scenario() {
@@ -122,4 +124,38 @@ test("perdas, DRE do mês e fluxo de caixa projetado", () => {
   assert.equal(flow.days[30]!.inflowCents, 5500);
   assert.equal(flow.closingBalanceCents, 200000 - 170000 + 5500);
   assert.deepEqual(flow.lowestBalance, { date: today(), balanceCents: 30000 });
+});
+
+test("todo o período: do primeiro registro até hoje, sem o limite de um ano", () => {
+  const { s, db } = scenario();
+  // O estoque foi cadastrado há 800 dias, a primeira venda (a mesa) foi há 500 e o balcão é de hoje.
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  db.prepare("UPDATE ingredient_movements SET created_at = ? WHERE id = (SELECT MIN(id) FROM ingredient_movements)").run(ago(800));
+  db.prepare("UPDATE orders SET created_at = ?, closed_at = ? WHERE type = 'mesa'").run(ago(500), ago(500));
+  db.prepare("UPDATE table_bills SET opened_at = ?, closed_at = ?").run(ago(500), ago(500));
+
+  const first = localParts(ago(800)).date;
+  assert.deepEqual(s.reports.range({ all: "true" }), { from: first, to: today() });
+  assert.equal(s.reports.summary().sales.closedSales, 1);
+  const all = s.reports.summary({ all: "true" });
+  assert.equal(all.sales.closedSales, 2);
+  assert.equal(all.sales.revenueCents, 16700);
+  assert.equal(all.sales.feesCents, 200);
+  assert.equal(s.reports.products({ all: "true" }).products[0]!.quantity, 3);
+  assert.equal(s.reports.waiters({ all: "true" }).waiters.length, 2);
+  assert.equal(s.reports.prepTimes({ all: "true" }).bySector[0]!.items, 4);
+
+  // A média por dia da semana conta desde a primeira venda, não desde o cadastro do estoque.
+  const days = s.reports.salesByTime({ all: "true" }).byWeekday.reduce((n, d) => n + d.days, 0);
+  assert.equal(days, 501);
+
+  // As datas à escolha continuam limitadas, e "all" só aceita true.
+  assert.throws(() => s.reports.summary({ from: first, to: today() }), /um ano/);
+  assert.throws(() => s.reports.summary({ all: "sim" as "true" }));
+});
+
+test("todo o período num sistema vazio é só o dia de hoje", () => {
+  const s = createServices(openDatabase(":memory:"));
+  assert.deepEqual(s.reports.range({ all: "true" }), { from: today(), to: today() });
+  assert.equal(s.reports.summary({ all: "true" }).sales.closedSales, 0);
 });

@@ -463,6 +463,24 @@ export class OrdersService {
   }
 
   /**
+   * Vários pedidos de uma vez (uso interno, sem corte por perfil), do mais antigo para o mais
+   * novo. Os itens vêm numa consulta só: buscar um por um trava os relatórios de períodos longos.
+   */
+  getMany(ids: number[]): Order[] {
+    const list = JSON.stringify(ids);
+    const items = new Map<number, Row[]>();
+    for (const i of this.db
+      .prepare(`${ITEM_SELECT} WHERE oi.order_id IN (SELECT value FROM json_each(?)) ORDER BY oi.id`)
+      .all(list) as Row[]) {
+      const own = items.get(i.order_id);
+      if (own) own.push(i);
+      else items.set(i.order_id, [i]);
+    }
+    const rows = this.db.prepare("SELECT * FROM orders WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id").all(list) as Row[];
+    return rows.map((r) => this.toOrder(r, items.get(r.id) ?? []));
+  }
+
+  /**
    * Para as ações por id (avançar, enviar, servir, comanda...): quem não é gestão só age
    * sobre o pedido que pode ver (mesmo corte de `get`); fora disso, 404. Evita ler ou mexer
    * em pedido antigo trocando o id na URL.
@@ -1310,15 +1328,10 @@ export class OrdersService {
     return o;
   }
 
-  private toOrder(r: Row): Order {
-    const rows = this.db
-      .prepare(
-        `SELECT oi.*, p.name AS product_name, p.sector, g.name AS group_name FROM order_items oi
-         JOIN products p ON p.id = oi.product_id
-         LEFT JOIN combo_groups g ON g.id = oi.combo_group_id
-         WHERE oi.order_id = ? ORDER BY oi.id`,
-      )
-      .all(r.id) as Row[];
+  private toOrder(
+    r: Row,
+    rows: Row[] = this.db.prepare(`${ITEM_SELECT} WHERE oi.order_id = ? ORDER BY oi.id`).all(r.id) as Row[],
+  ): Order {
     const childrenOf = new Map<number, Row[]>();
     for (const row of rows) {
       if (row.parent_item_id) childrenOf.set(row.parent_item_id, [...(childrenOf.get(row.parent_item_id) ?? []), row]);
@@ -1372,6 +1385,10 @@ export class OrdersService {
     };
   }
 }
+
+const ITEM_SELECT = `SELECT oi.*, p.name AS product_name, p.sector, g.name AS group_name FROM order_items oi
+  JOIN products p ON p.id = oi.product_id
+  LEFT JOIN combo_groups g ON g.id = oi.combo_group_id`;
 
 // ---------------------------------------------------------------------------
 // Funções puras (sem banco) — fáceis de testar e entender

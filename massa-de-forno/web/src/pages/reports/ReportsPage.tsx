@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { BarChart3, CalendarRange, LineChart, PieChart, Trash2, Users } from "lucide-react";
 import { addDays, isoDate } from "../../lib/format";
-import { PRESETS, presetRange, restaurantNow, type Preset } from "./period";
+import { PRESETS, presetRange, restaurantNow, useReport, type Preset, type Range } from "./period";
 import { OverviewTab } from "./OverviewTab";
 import { ProductsTab } from "./ProductsTab";
 import { TeamTab } from "./TeamTab";
@@ -26,7 +26,9 @@ export function ReportsPage() {
   const [preset, setPreset] = useState<Preset>("mes");
   const [custom, setCustom] = useState(() => presetRange("mes"));
   const current = TABS.find((t) => t.value === tab) ?? TABS[0]!;
-  const range = preset === "outro" ? custom : presetRange(preset);
+  const range: Range = preset === "outro" ? custom : preset === "tudo" ? { all: "true" } : presetRange(preset);
+  // Todo o período: a API diz desde quando há registro.
+  const whole = useReport<{ from: string; to: string }>("/reports/period", preset === "tudo" && current.period ? { all: "true" } : null);
   // Mesmo limite da API (um ano), para não mostrar um erro por relatório.
   const problem =
     preset !== "outro"
@@ -70,7 +72,7 @@ export function ReportsPage() {
                 className="cat-tab"
                 aria-pressed={preset === value}
                 onClick={() => {
-                  if (value === "outro" && preset !== "outro") setCustom(range);
+                  if (value === "outro" && "from" in range) setCustom(range);
                   setPreset(value);
                 }}
               >
@@ -90,6 +92,11 @@ export function ReportsPage() {
               </label>
             </div>
           )}
+          {whole.data && (
+            <p className="muted small report-period__note">
+              Do primeiro registro até hoje: {brDate(whole.data.from)} a {brDate(whole.data.to)}.
+            </p>
+          )}
           {problem && (
             <p className="alert" role="alert">
               {problem}
@@ -108,4 +115,7 @@ export function ReportsPage() {
   );
 }
 
-export type Range = { from: string; to: string };
+/** "2026-12-24" → "24/12/2026". */
+function brDate(ymd: string) {
+  return ymd.split("-").reverse().join("/");
+}

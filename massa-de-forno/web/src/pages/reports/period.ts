@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { addDays, isoDate } from "../../lib/format";
 
-export type Preset = "hoje" | "ontem" | "7d" | "30d" | "mes" | "mes-passado" | "outro";
+export type Preset = "hoje" | "ontem" | "7d" | "30d" | "mes" | "mes-passado" | "tudo" | "outro";
 
 export const PRESETS: [Preset, string][] = [
   ["hoje", "Hoje"],
@@ -11,8 +11,12 @@ export const PRESETS: [Preset, string][] = [
   ["30d", "30 dias"],
   ["mes", "Este mês"],
   ["mes-passado", "Mês passado"],
+  ["tudo", "Todo o período"],
   ["outro", "Escolher datas"],
 ];
+
+/** Período pedido à API: datas, ou tudo desde o primeiro registro (quem acha a data é a API). */
+export type Range = { from: string; to: string } | { all: "true" };
 
 /** Fuso do restaurante (o mesmo APP_TIMEZONE da API; padrão São Paulo). */
 export const RESTAURANT_TZ: string = import.meta.env.VITE_APP_TIMEZONE || "America/Sao_Paulo";
@@ -24,7 +28,7 @@ export function restaurantNow(at = new Date()) {
 }
 
 /** Datas (AAAA-MM-DD, no dia do restaurante) de um atalho de período. */
-export function presetRange(p: Exclude<Preset, "outro">, now = restaurantNow()) {
+export function presetRange(p: Exclude<Preset, "outro" | "tudo">, now = restaurantNow()) {
   const today = isoDate(now);
   switch (p) {
     case "hoje":

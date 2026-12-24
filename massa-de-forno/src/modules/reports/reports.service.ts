@@ -12,6 +12,8 @@ import type { BillsService } from "../bills/bills.service.js";
 export const periodSchema = z.object({
   from: dateOnly.optional(), // padrão: hoje
   to: dateOnly.optional(), // padrão: igual a "from"
+  /** Todo o período: do primeiro registro do sistema até hoje (ignora from/to e o limite de um ano). */
+  all: z.literal("true").optional(),
 });
 /** Mantido com o nome antigo para quem já usa. */
 export const summaryFiltersSchema = periodSchema;
@@ -120,6 +122,11 @@ export class ReportsService {
     private readonly db: Database,
     private readonly deps: { orders: OrdersService; bills: BillsService },
   ) {}
+
+  /** As datas que um filtro alcança (a tela mostra desde quando vai "todo o período"). */
+  range(input: z.input<typeof periodSchema> = {}): Period {
+    return this.period(input);
+  }
 
   // -------------------------------------------------------------------------
   // Resumo
@@ -291,10 +298,14 @@ export class ReportsService {
       revenueCents: 0,
       averageRevenuePerDayCents: 0,
     }));
-    for (let d = period.from; d <= period.to; d = addDays(d, 1)) {
+    const sales = this.sales(period);
+    // Em "todo o período", a média conta desde a primeira venda: os dias de cadastro e de estoque
+    // antes de abrir não são dias de venda.
+    const firstDay = input.all && sales[0] ? sales[0].date : period.from;
+    for (let d = firstDay; d <= period.to; d = addDays(d, 1)) {
       byWeekday[new Date(`${d}T12:00:00Z`).getUTCDay()]!.days++;
     }
-    for (const s of this.sales(period)) {
+    for (const s of sales) {
       byHour[s.hour]!.sales++;
       byHour[s.hour]!.revenueCents += s.totalCents;
       byWeekday[s.weekday]!.sales++;
@@ -366,15 +377,16 @@ export class ReportsService {
       avgQueueMinutes: avg(a.queue),
       avgPrepMinutes: avg(a.prep),
       avgTotalMinutes: avg(a.total),
-      maxTotalMinutes: a.total.length ? Math.max(...a.total) : null,
+      // Sem Math.max(...lista) nem push(...lista): uma lista muito longa estoura a pilha.
+      maxTotalMinutes: a.total.length ? a.total.reduce((m, v) => Math.max(m, v)) : null,
     });
     const sectors = new Map<string, { count: number; queue: number[]; prep: number[]; total: number[] }>();
     for (const a of byProduct.values()) {
       const s = sectors.get(a.sector) ?? { count: 0, queue: [], prep: [], total: [] };
       s.count += a.count;
-      s.queue.push(...a.queue);
-      s.prep.push(...a.prep);
-      s.total.push(...a.total);
+      s.queue = s.queue.concat(a.queue);
+      s.prep = s.prep.concat(a.prep);
+      s.total = s.total.concat(a.total);
       sectors.set(a.sector, s);
     }
     return {
@@ -541,6 +553,7 @@ export class ReportsService {
   // -------------------------------------------------------------------------
   private period(input: z.input<typeof periodSchema>): Period {
     const f = periodSchema.parse(input);
+    if (f.all) return { from: this.firstDay(), to: today() };
     const from = f.from ?? today();
     const to = f.to ?? from;
     if (to < from) throw new AppError('"to" não pode ser anterior a "from"');
@@ -548,9 +561,25 @@ export class ReportsService {
     return { from, to };
   }
 
+  /** Primeiro dia com algum registro que os relatórios usam (pedido, conta de mesa ou estoque). */
+  private firstDay(): string {
+    const { first } = this.db
+      .prepare(
+        `SELECT MIN(at) AS first FROM (
+           SELECT MIN(created_at) AS at FROM orders
+           UNION ALL SELECT MIN(opened_at) FROM table_bills
+           UNION ALL SELECT MIN(created_at) FROM ingredient_movements)`,
+      )
+      .get() as { first: string | null };
+    return first ? localParts(first).date : today();
+  }
+
   /** Filtra linhas pela data local de um campo ISO. A consulta SQL já veio com folga de um dia. */
   private inPeriod<T extends Row>(rows: T[], field: string, period: Period): T[] {
+    // Converter a data é caro, e só decide nas pontas: o dia local nunca passa de um dia do dia UTC.
+    const [insideFrom, insideTo] = [addDays(period.from, 1) + "T99", addDays(period.to, -1)];
     return rows.filter((r) => {
+      if (r[field] > insideFrom && r[field] < insideTo) return true;
       const date = localParts(r[field]).date;
       return date >= period.from && date <= period.to;
     });
@@ -577,25 +606,19 @@ export class ReportsService {
       period,
     );
     const sales: Sale[] = [];
-    for (const r of bills) {
-      const bill = this.deps.bills.get(r.id);
-      const orders = bill.orders.filter((o) => o.status === "fechado");
+    for (const bill of this.deps.bills.getSales(bills.map((r) => r.id))) {
       sales.push(
-        this.toSale("mesa", bill.id, r.closed_at, bill.openedBy, {
-          subtotalCents: bill.totals.subtotalCents,
-          serviceFeeCents: bill.totals.serviceFeeCents,
+        this.toSale("mesa", bill.id, bill.closedAt, bill.openedBy, {
+          ...bill.totals,
           deliveryFeeCents: 0,
-          discountCents: bill.totals.discountCents,
-          totalCents: bill.totals.totalCents,
           tipCents: 0,
-          items: orders.flatMap((o) => o.items),
+          items: bill.orders.filter((o) => o.status === "fechado").flatMap((o) => o.items),
         }),
       );
     }
-    for (const r of orders) {
-      const o = this.deps.orders.get(r.id);
+    for (const o of this.deps.orders.getMany(orders.map((r) => r.id))) {
       sales.push(
-        this.toSale(o.type as "balcao" | "delivery", o.id, r.closed_at, o.createdBy, {
+        this.toSale(o.type as "balcao" | "delivery", o.id, o.closedAt!, o.createdBy, {
           ...o.totals,
           totalCents: o.totals.totalCents - o.totals.tipCents,
           items: o.items,
@@ -629,21 +652,13 @@ export class ReportsService {
   private salePayments(sales: Sale[]): Row[] {
     const billIds = sales.filter((s) => s.kind === "mesa").map((s) => s.id);
     const orderIds = sales.filter((s) => s.kind !== "mesa").map((s) => s.id);
-    const rows: Row[] = [];
-    const q = (col: string, ids: number[]) => {
-      if (!ids.length) return;
-      rows.push(
-        ...(this.db
-          .prepare(
-            `SELECT payment_method, amount_cents, fee_cents FROM receivables
-             WHERE status != 'cancelada' AND ${col} IN (${ids.map(() => "?").join(",")})`,
-          )
-          .all(...ids) as Row[]),
-      );
-    };
-    q("bill_id", billIds);
-    q("order_id", orderIds);
-    return rows;
+    // Os ids vão como um JSON só: um "?" por venda passaria do limite do SQLite em períodos longos.
+    return this.db
+      .prepare(
+        `SELECT payment_method, amount_cents, fee_cents FROM receivables
+         WHERE status != 'cancelada' AND (bill_id IN (SELECT value FROM json_each(?)) OR order_id IN (SELECT value FROM json_each(?)))`,
+      )
+      .all(JSON.stringify(billIds), JSON.stringify(orderIds)) as Row[];
   }
 
   private movements(period: Period, where: string): Row[] {

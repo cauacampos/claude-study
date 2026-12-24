@@ -3,11 +3,17 @@ import { ADMIN } from "../../shared/auth.js";
 import { allow } from "../../http/auth.js";
 import type { ReportsService } from "./reports.service.js";
 
-/** Todos os relatórios aceitam ?from=AAAA-MM-DD&to=AAAA-MM-DD (padrão: hoje), no fuso do restaurante. */
+/**
+ * Os relatórios de período aceitam ?from=AAAA-MM-DD&to=AAAA-MM-DD (padrão: hoje; até um ano) ou
+ * ?all=true (do primeiro registro até hoje), no fuso do restaurante.
+ */
 export function reportsRoutes(service: ReportsService): Router {
   const r = Router();
   r.use(allow(ADMIN));
   const q = (query: unknown) => query as Record<string, string>;
+  r.get("/period", (req, res) => {
+    res.json(service.range(q(req.query)));
+  });
   r.get("/summary", (req, res) => {
     res.json(service.summary(q(req.query)));
   });

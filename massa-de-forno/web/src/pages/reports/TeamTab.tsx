@@ -1,8 +1,7 @@
 import { money, ROLE_LABEL } from "../../lib/format";
 import { sectorLabel } from "../kitchen/tickets";
 import { BarList, ReportState } from "./charts";
-import { minutes, useReport } from "./period";
-import type { Range } from "./ReportsPage";
+import { minutes, useReport, type Range } from "./period";
 
 interface Waiters {
   waiters: { userId: number | null; name: string; role: string | null; sales: number; revenueCents: number; averageTicketCents: number; serviceFeeCents: number; itemsSold: number }[];

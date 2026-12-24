@@ -203,6 +203,33 @@ export class BillsService {
     return this.toBill(row, role);
   }
 
+  /**
+   * Valores e pedidos de várias contas de uma vez, para os relatórios (uso interno, sem corte por
+   * perfil): poucas consultas para o período inteiro, em vez de várias por conta.
+   */
+  getSales(ids: number[]) {
+    const list = JSON.stringify(ids);
+    const orderIds = this.db.prepare("SELECT id FROM orders WHERE bill_id IN (SELECT value FROM json_each(?))").all(list) as { id: number }[];
+    const ordersOf = new Map<number, Order[]>();
+    for (const o of this.deps.orders.getMany(orderIds.map((x) => x.id))) {
+      const own = ordersOf.get(o.billId!);
+      if (own) own.push(o);
+      else ordersOf.set(o.billId!, [o]);
+    }
+    const rows = this.db.prepare("SELECT * FROM table_bills WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id").all(list) as Row[];
+    return rows.map((r) => {
+      const orders = ordersOf.get(r.id) ?? [];
+      const { subtotalCents, serviceFeeCents, totalCents } = billTotals(r, orders);
+      return {
+        id: r.id as number,
+        openedBy: r.opened_by as number | null,
+        closedAt: r.closed_at as string,
+        orders,
+        totals: { subtotalCents, serviceFeeCents, discountCents: r.discount_cents as number, totalCents },
+      };
+    });
+  }
+
   /** Conta aberta da mesa (a "comanda" atual). */
   getOpenByTable(tableId: number): Bill {
     const table = this.deps.tables.get(tableId);
@@ -749,11 +776,7 @@ export class BillsService {
       .list({ billId: r.id }, role)
       .map((o) => (role ? this.deps.orders.viewFor(role, o) : o))
       .reverse(); // mais antigo primeiro
-    const valid = orders.filter((o) => o.status !== "cancelado");
-    const fee = (subtotal: number) => Math.round((subtotal * r.service_fee_percent) / 100);
-    const subtotalCents = valid.reduce((sum, o) => sum + o.totals.subtotalCents, 0);
-    const serviceFeeCents = fee(subtotalCents);
-    const totalCents = subtotalCents + serviceFeeCents - r.discount_cents;
+    const { valid, fee, subtotalCents, serviceFeeCents, totalCents } = billTotals(r, orders);
 
     const payments = this.db
       .prepare(
@@ -822,6 +845,15 @@ export class BillsService {
       closedAt: r.closed_at,
     };
   }
+}
+
+/** Valores da conta (sem os pagamentos) a partir dos pedidos dela. Regra única: tela da conta e relatórios. */
+function billTotals(r: Row, orders: Order[]) {
+  const valid = orders.filter((o) => o.status !== "cancelado");
+  const fee = (subtotal: number) => Math.round((subtotal * r.service_fee_percent) / 100);
+  const subtotalCents = valid.reduce((sum, o) => sum + o.totals.subtotalCents, 0);
+  const serviceFeeCents = fee(subtotalCents);
+  return { valid, fee, subtotalCents, serviceFeeCents, totalCents: subtotalCents + serviceFeeCents - r.discount_cents };
 }
 
 const SELECT = "SELECT b.*, t.number AS table_number FROM table_bills b JOIN tables t ON t.id = b.table_id";

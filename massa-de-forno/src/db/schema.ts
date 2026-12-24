@@ -562,4 +562,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_payables_recurring ON payables(recurring_i
 CREATE INDEX IF NOT EXISTS idx_batches_fefo        ON ingredient_batches(ingredient_id, remaining, expires_at);
 CREATE INDEX IF NOT EXISTS idx_po_items            ON purchase_order_items(purchase_order_id);
 CREATE INDEX IF NOT EXISTS idx_receivables_due     ON receivables(status, due_date);
+CREATE INDEX IF NOT EXISTS idx_receivables_bill    ON receivables(bill_id);
+CREATE INDEX IF NOT EXISTS idx_receivables_order   ON receivables(order_id);
 `;

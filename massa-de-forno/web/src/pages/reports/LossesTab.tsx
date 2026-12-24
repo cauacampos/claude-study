@@ -1,7 +1,6 @@
 import { money } from "../../lib/format";
 import { BarList, ReportState, Stat } from "./charts";
-import { useReport } from "./period";
-import type { Range } from "./ReportsPage";
+import { useReport, type Range } from "./period";
 
 interface Losses {
   totalCents: number;

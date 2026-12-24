@@ -65,6 +65,7 @@ test("permissões por perfil", async () => {
     // Financeiro, relatórios e usuários: só dono/gerente
     assert.equal((await caixa.get("/payables")).status, 403);
     assert.equal((await caixa.get("/reports/summary")).status, 403);
+    assert.equal((await caixa.get("/reports/period?all=true")).status, 403);
     assert.equal((await garcom.get("/users")).status, 403);
     assert.equal((await dono.get("/users")).body.length, 5);
   } finally {

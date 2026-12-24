@@ -3,8 +3,7 @@ import type { PaymentMethod } from "../../api/types";
 import { money } from "../../lib/format";
 import { methodName } from "../finance/finance";
 import { BarList, Columns, ReportState, Stat } from "./charts";
-import { CHANNEL_LABEL, shortMoney, useReport } from "./period";
-import type { Range } from "./ReportsPage";
+import { CHANNEL_LABEL, shortMoney, useReport, type Range } from "./period";
 import { useEffect, useState } from "react";
 
 interface SummaryReport {

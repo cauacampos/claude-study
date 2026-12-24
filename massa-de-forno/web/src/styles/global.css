@@ -4071,6 +4071,11 @@ button {
   min-width: 0;
 }
 
+.report-period__note {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
 .report-period__dates {
   display: flex;
   gap: 12px;
