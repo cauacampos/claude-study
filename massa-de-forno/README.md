@@ -1168,11 +1168,11 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - Período por `?from=AAAA-MM-DD&to=AAAA-MM-DD` (padrão: hoje; máximo de um ano) ou `?all=true`:
   do primeiro registro (pedido, conta de mesa ou estoque) até hoje, sem limite; aí a média por
   dia da semana conta a partir da primeira venda. `GET /reports/period?all=true` diz as datas.
+  O DRE continua por mês (ou from/to). Uma **venda** = uma conta de mesa paga ou um pedido de
+  balcão/delivery pago.
 - Os relatórios que percorrem as vendas andam em **lotes de 250**, e entre um lote e outro a API
   atende as outras telas: um período longo demora alguns segundos, mas não prende o caixa nem a
   cozinha. Se a tela desiste (trocou de aba ou de período), o relatório para no lote seguinte.
-  O DRE continua por mês (ou from/to). Uma **venda** = uma conta de mesa paga ou um pedido de
-  balcão/delivery pago.
 - As vendas do período são carregadas em lote (`BillsService.getSales`, `OrdersService.getMany`):
   buscar uma por uma travava a API inteira em períodos longos.
 - Só dono/gerente.

@@ -4498,10 +4498,15 @@ button {
   padding: 4px 0;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1199px) {
   /* Sem espaço para o valor em cima de cada coluna: os números ficam em "Ver valores por hora". */
-  .columns__value {
+  .columns:not(.columns--crowded) .columns__value {
     display: none;
+  }
+
+  /* Casa aberta o dia todo: uma hora sim, outra não. */
+  .columns--crowded .columns__col:nth-child(even) .columns__label {
+    visibility: hidden;
   }
 }
 
@@ -4536,11 +4541,6 @@ button {
 
   .columns__label {
     font-size: 0.625rem;
-  }
-
-  /* Casa aberta o dia todo: uma hora sim, outra não. */
-  .columns--crowded .columns__col:nth-child(even) .columns__label {
-    visibility: hidden;
   }
 
   .cash-flow__bar-col {

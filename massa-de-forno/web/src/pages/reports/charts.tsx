@@ -45,7 +45,7 @@ export function Columns({
 }) {
   const max = Math.max(0, ...cols.map((c) => c.value));
   const peak = cols.find((c) => c.value === max);
-  const crowded = cols.length > 12;
+  const crowded = cols.length > 13; // o dia comum vai das 11h às 23h: 13 colunas
   return (
     <div className={`columns ${crowded ? "columns--crowded" : ""}`} role="group" aria-label={label}>
       {cols.map((c) => (
