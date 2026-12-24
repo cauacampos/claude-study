@@ -840,6 +840,7 @@ const DETAIL_LABEL: Record<string, string> = {
   auditPurged: "registros apagados",
   automatic: "automático",
   rejectedQr: "pedido do QR recusado",
+  rejectedSite: "pedido do site recusado",
   set: "preenchido",
   role: "perfil",
   setup: "primeiro acesso",

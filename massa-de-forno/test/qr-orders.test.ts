@@ -194,3 +194,28 @@ test("QR da mesa: conta mexida pela equipe fica; recusado de conta paga some; c�
     api.close();
   }
 });
+
+test("QR da mesa: aceito e trocado conta como aceito (não recusa, cliente vê na cozinha, avançar envia)", async () => {
+  const { api, s, refri, lasanha, mesa1 } = await setupMenu();
+  try {
+    // Recusa normal: trilha marca pedido do QR
+    const r = s.orders.createFromCustomer(mesa1.id, { items: [{ productId: refri.id }] });
+    s.orders.rejectCustomerOrder(r.id, { reason: "Pedido repetido" }, null);
+    const log = api.db.prepare("SELECT details FROM audit_log WHERE action = 'pedido.cancelar' AND entity_id = ?").get(r.id) as { details: string };
+    assert.deepEqual(JSON.parse(log.details), { previousStatus: "aberto", rejectedQr: true });
+
+    // Aceito, depois trocado: prato novo pendente, o enviado cancelado
+    const p = s.orders.createFromCustomer(mesa1.id, { items: [{ productId: lasanha.id }] });
+    s.orders.send(p.id);
+    const first = s.orders.get(p.id).items[0]!;
+    s.orders.addItem(p.id, { productId: refri.id });
+    s.orders.cancelItem(p.id, first.id, { reason: "trocou" });
+    assert.throws(() => s.orders.rejectCustomerOrder(p.id, { reason: "x" }), /já foi enviado/);
+    assert.equal(s.orders.customerOrders(mesa1.id, [p.id])[0]!.status, "na_cozinha");
+    // O atalho avançar envia o prato novo (pedido já aceito)
+    const sent = s.orders.advance(p.id);
+    assert.ok(sent.items.filter((i) => i.status !== "cancelado").every((i) => i.status === "na_fila"));
+  } finally {
+    api.close();
+  }
+});

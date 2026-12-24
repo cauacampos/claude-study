@@ -103,6 +103,9 @@ export function TrackOrderPage() {
                   })}
                 </ol>
               )}
+              {o.status === "aguardando" && (
+                <p className="muted small">Se a loja não confirmar em até 2 horas, o pedido é recusado sozinho e nada é cobrado.</p>
+              )}
               <p className="muted small">Esta página se atualiza sozinha. Guarde o link para acompanhar depois.</p>
             </section>
 

@@ -63,7 +63,7 @@ export function OnlineSettingsTab() {
             <h2>Pedido pelo site</h2>
             <p className="muted small">
               O cardápio da página inicial vira pedido de delivery ou retirada, sem conta. Cada pedido espera alguém aceitar em
-              Novo pedido (como os do QR da mesa).
+              Novo pedido (como os do QR da mesa). Pedido que ninguém aceitar em 2 horas é recusado sozinho.
             </p>
           </div>
           <a className="btn btn--small btn--ghost" href="/" target="_blank" rel="noopener">

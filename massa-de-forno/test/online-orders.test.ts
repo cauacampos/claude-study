@@ -362,3 +362,69 @@ test("retenção do pedido do site: Pix + fiado guarda o nome só na dívida, at
   assert.equal(motivo.cancel_reason, "(removido)");
   assert.equal((db.prepare("SELECT customer_name FROM orders WHERE id = ?").get(p.id) as { customer_name: string | null }).customer_name, null);
 });
+
+test("pedido do site sem resposta em 2 h é recusado sozinho; o aceito fica", () => {
+  const { s, lasanha, db } = setup();
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha-de-teste-123" });
+  s.online.saveCoupon(null, { code: "UMA", kind: "fixed", value: 500, maxUses: 1 }, dono);
+  const parado = s.online.create({ ...cliente, type: "retirada", items: [{ productId: lasanha.id }], couponCode: "UMA" });
+  const aceito = s.online.create({ ...cliente, customerPhone: "11 95555-0000", type: "retirada", items: [{ productId: lasanha.id }] });
+  s.orders.send(aceito.id);
+  const now = Date.now();
+  // Antes das 2 h: nada
+  assert.equal(s.online.expireStale(now + 60 * 60 * 1000), 0);
+  assert.equal(s.online.expireStale(now + 2 * 60 * 60 * 1000 + 60_000), 1);
+  assert.equal(s.online.track(parado.trackingCode).status, "recusado");
+  assert.equal(s.orders.get(parado.id).cancelReason, "Recusado automaticamente: a loja não confirmou em 2 horas");
+  assert.equal(s.online.track(aceito.trackingCode).status, "na_cozinha");
+  // Trilha: cancelamento sem usuário
+  const log = db.prepare("SELECT user_id FROM audit_log WHERE action = 'pedido.cancelar' AND entity_id = ?").get(parado.id) as { user_id: number | null };
+  assert.equal(log.user_id, null);
+  // O cupom de uso único ficou livre de novo
+  const outro = s.online.create({ ...cliente, customerPhone: "11 96666-0000", type: "retirada", items: [{ productId: lasanha.id }], couponCode: "UMA" });
+  assert.ok(outro.discountCents > 0);
+  // Aceito e depois trocado (item enviado cancelado + novo pendente): a loja aceitou, não sai
+  const item = s.orders.get(aceito.id).items[0]!;
+  s.orders.addItem(aceito.id, { productId: lasanha.id });
+  s.orders.cancelItem(aceito.id, item.id, { reason: "cliente trocou o prato" });
+  assert.equal(s.online.track(aceito.trackingCode).status, "na_cozinha"); // aceito: o prato novo segue como qualquer pedido
+  // Passadas as 2 h: só o "outro" (nunca aceito) sai; o aceito e trocado fica
+  assert.equal(s.online.expireStale(now + 2 * 60 * 60 * 1000 + 120_000), 1);
+  assert.equal(s.online.track(outro.trackingCode).status, "recusado");
+  assert.notEqual(s.orders.get(aceito.id).status, "cancelado");
+  // Rodar de novo não mexe em nada
+  assert.equal(s.online.expireStale(now + 3 * 60 * 60 * 1000), 0);
+});
+
+test("recusa automática: só o site (delivery também), trilha marcada; aceito e trocado conta como aceito em tudo", () => {
+  const { s, lasanha, refrigerante, db } = setup();
+  s.users.setup({ name: "Dono", username: "dono", password: "senha-de-teste-123" });
+  const now = Date.now();
+  const later = now + 2 * 60 * 60 * 1000 + 60_000;
+
+  // Pedido do QR da mesa parado: não é do site, não vence
+  const mesa = s.tables.create({ number: 9, seats: 2 });
+  const qr = s.orders.createFromCustomer(mesa.id, { items: [{ productId: lasanha.id }] });
+  // Delivery parado: vence, trilha com rejectedSite + automatic
+  const dlv = s.online.create({ ...cliente, customerPhone: "11 94444-1111", type: "delivery", address: "Rua A, 1", items: [{ productId: lasanha.id }] });
+  assert.equal(s.online.expireStale(later), 1);
+  assert.equal(s.orders.get(qr.id).status, "aberto");
+  assert.equal(s.orders.get(dlv.id).status, "cancelado");
+  const det = db.prepare("SELECT user_id, details FROM audit_log WHERE action = 'pedido.cancelar' AND entity_id = ?").get(dlv.id) as { user_id: number | null; details: string };
+  assert.equal(det.user_id, null);
+  assert.deepEqual(JSON.parse(det.details), { previousStatus: "aberto", rejectedSite: true, automatic: true });
+
+  // Aceito e trocado: cliente vê "na cozinha", não conta no limite por telefone, não dá para recusar
+  const phone = "11 97777-2222";
+  const a = s.online.create({ ...cliente, customerPhone: phone, type: "retirada", items: [{ productId: lasanha.id }] });
+  s.orders.send(a.id);
+  const first = s.orders.get(a.id).items[0]!;
+  s.orders.addItem(a.id, { productId: refrigerante.id });
+  s.orders.cancelItem(a.id, first.id, { reason: "trocou" });
+  assert.equal(s.online.track(a.trackingCode).status, "na_cozinha");
+  assert.throws(() => s.orders.rejectCustomerOrder(a.id, { reason: "x" }), /já foi enviado/);
+  // Limite de 2 esperando por telefone: o aceito não conta, então cabem mais 2
+  s.online.create({ ...cliente, customerPhone: phone, type: "retirada", items: [{ productId: lasanha.id }] });
+  s.online.create({ ...cliente, customerPhone: phone, type: "retirada", items: [{ productId: lasanha.id }] });
+  assert.throws(() => s.online.create({ ...cliente, customerPhone: phone, type: "retirada", items: [{ productId: lasanha.id }] }), /esperando a confirmação/);
+});

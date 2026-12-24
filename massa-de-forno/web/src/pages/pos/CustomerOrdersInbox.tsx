@@ -4,14 +4,25 @@ import { api } from "../../api/client";
 import type { Order, RestaurantTable } from "../../api/types";
 import { Modal } from "../../components/Modal";
 import { money, since } from "../../lib/format";
-import { PAYMENT_LABEL } from "../online/online";
+import { AUTO_REJECT_MINUTES, PAYMENT_LABEL } from "../online/online";
 
 const REASONS = ["Pedido repetido", "Ninguém na mesa", "Item em falta", "Cliente desistiu", "Fora da área de entrega"];
 
-/** Pedido do QR code que ainda espera o garçom (nenhum item enviado à cozinha). */
+/**
+ * Pedido do cliente (QR ou site) que ainda espera a equipe: nenhum item foi à cozinha, nem um que
+ * depois foi cancelado (troca de prato). Mesma regra de `wasAccepted` na API.
+ */
 export function isWaitingCustomerOrder(o: Order) {
+  const accepted = o.items.some((i) => i.times?.sentAt || i.children.some((c) => c.times?.sentAt));
   const items = o.items.filter((i) => i.status !== "cancelado");
-  return o.source === "cliente" && o.status === "aberto" && items.length > 0 && items.every((i) => i.status === "pendente");
+  return o.source === "cliente" && o.status === "aberto" && !accepted && items.length > 0 && items.every((i) => i.status === "pendente");
+}
+
+/** Minutos até o pedido do site ser recusado sozinho (pedido da mesa não vence: null). */
+function minutesLeft(o: Order, now: Date): number | null {
+  if (o.type === "mesa") return null;
+  const left = AUTO_REJECT_MINUTES - Math.floor((now.getTime() - new Date(o.createdAt).getTime()) / 60_000);
+  return Math.max(0, left);
 }
 
 /**
@@ -74,6 +85,15 @@ export function CustomerOrdersInbox(props: {
                 {o.customerName ? `${o.customerName} · ` : ""}
                 {since(o.createdAt, props.now)}
               </span>
+              {(() => {
+                const left = minutesLeft(o, props.now);
+                if (left === null) return null;
+                return (
+                  <span className={`chip ${left <= 15 ? "chip--danger" : "chip--warn"} inbox__expires`} title="Pedido do site sem resposta é recusado sozinho">
+                    {left > 0 ? `recusa sozinho em ${left} min` : "recusando agora"}
+                  </span>
+                );
+              })()}
             </div>
             <ul className="inbox__items">
               {o.items

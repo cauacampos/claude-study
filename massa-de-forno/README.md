@@ -126,7 +126,7 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   Pix, Dinheiro (com "troco para quanto?") ou Cartão. Botão fixo **Enviar pedido · R$ ...**.
 - **Acompanhar o pedido** (`/pedido/<código>`, público): situação em etapas (recebido →
   na cozinha → saiu para entrega/pronto para retirar → entregue), recusado quando a loja não
-  aceita, itens e valores; atualiza a cada 15 s. Não mostra nome, telefone nem endereço.
+  aceita (ou sozinho, depois de 2 h sem resposta — a página avisa enquanto espera), itens e valores; atualiza a cada 15 s. Não mostra nome, telefone nem endereço.
 - **Pedido pelo QR code da mesa** (`/mesa/<código>`, público): o cliente aponta a câmera para
   o QR colado na mesa e vê o mesmo cardápio com "Mesa N" no topo, agora com − quantidade + e
   **Montar** no combo. A barra de baixo ("Ver meu pedido · R$ ...") abre o pedido: mudar
@@ -620,6 +620,16 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   - delivery (vira pedido `delivery`, com a taxa fixa da configuração) ou retirada (vira
     pedido `balcao`); `source = 'cliente'`, então **espera a equipe aceitar** (`send`, quando o
     estoque baixa) ou recusar, como o pedido do QR;
+  - **recusa automática**: pedido que ninguém aceitou em **2 horas** (`ONLINE_AUTO_REJECT_MS`;
+    o servidor confere ao subir e a cada 5 min, `expireStale`) é recusado sozinho com o motivo
+    "Recusado automaticamente…" (na trilha, cancelamento sem usuário com `rejectedSite` e
+    `automatic`); nada foi cobrado nem baixado do estoque, o cupom fica livre e o cliente vê
+    "Não aceito pela loja". A caixa da equipe mostra "recusa sozinho em N min" (vermelho nos
+    últimos 15). **Aceito** = algum item já foi à cozinha, mesmo cancelado depois (troca de
+    prato): esse pedido nunca é recusado sozinho, não conta nos limites de pedidos esperando,
+    sai da caixa "para confirmar" (o prato novo vai à cozinha pelo `advance`/`send`, como em
+    pedido da equipe; ou ao receber, no `close`), o garçom
+    não pode mais recusá-lo e o cliente o vê "na cozinha" (`wasAccepted`, regra única);
   - pede só o necessário: nome, telefone e, no delivery, endereço (+ complemento); observação
     opcional; a forma de pagamento é só a **preferência** (Pix, dinheiro com troco ≥ total,
     cartão): paga-se na entrega/retirada, pelo caixa, como qualquer pedido;
@@ -863,16 +873,19 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   `choices`), `customerName` e `notes` opcionais. O pedido entra na **conta da mesa** (abre uma
   se for o primeiro) com `source: "cliente"`, mas **não vai para a cozinha**: os itens ficam
   `pendente` e o estoque não baixa até o garçom confirmar com `POST /orders/:id/send` (o atalho
-  `POST /orders/:id/advance` não envia pedido do QR).
+  `POST /orders/:id/advance` não envia pedido do QR ainda não aceito).
 - O garçom também pode **recusar** (`POST /orders/:id/reject` com `reason`), só pedidos do QR
-  que ainda não foram enviados. Se foi o próprio QR que abriu a conta (ninguém da equipe abriu,
+  ainda não aceitos. **Aceito** = algum item já foi à cozinha, mesmo que cancelado depois (troca
+  de prato; regra única `wasAccepted`, a mesma do pedido do site): aí não dá mais para recusar,
+  o pedido sai da caixa "para confirmar" e do limite de pedidos esperando, o item novo vai à
+  cozinha pelo `advance`/`send` como em pedido da equipe, e o cliente vê "na cozinha". Se foi o próprio QR que abriu a conta (ninguém da equipe abriu,
   sem cliente, nome, observação, desconto, taxa mudada, comanda nem mesa juntada) e ela ficou sem pedido e
   sem pagamento, a conta é
   cancelada e a mesa volta a ficar livre: quem só "testou" não prende a mesa. Conta aberta
   pelo garçom nunca é cancelada assim.
 - Limites contra abuso: até 20 linhas e 30 unidades por pedido, até 20 de cada item,
   observações curtas (140 caracteres no item e na escolha do combo, 200 no pedido), e no
-  máximo **3 pedidos do QR esperando o garçom** na mesma mesa (o quarto recebe 429 "aguarde a
+  máximo **3 pedidos do QR esperando o garçom** (não aceitos) na mesma mesa (o quarto recebe 429 "aguarde a
   confirmação").
 - O cliente acompanha só os pedidos que fez: `GET /public/tables/<código>/orders?ids=8,9`
   devolve, de cada pedido do QR **daquela mesa** que seja da conta aberta agora (ou recusado
@@ -1074,7 +1087,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   `entity`, `entity_id`, `details` em JSON curto, até 500 caracteres). Gravada pelo
   `AuditService.record` dentro da mesma transação da ação. Registra: usuários (criar, editar
   nome, perfil, desativar/ativar, redefinir senha, desbloquear, liberar rede), cancelamento de
-  pedido (inclusive o pedido do QR recusado) e de item, desconto (pedido e conta, de quanto para
+  pedido (inclusive o pedido do cliente recusado: `rejectedQr` na mesa, `rejectedSite` no site, e
+  `automatic` quando foi a recusa automática das 2 h) e de item, desconto (pedido e conta, de quanto para
   quanto), abertura e fechamento de caixa (esperado, contado, diferença), cancelamento de conta
   a receber (valor e forma), **preço** de produto (`PATCH /products/:id`, antes e depois),
   **ficha técnica** (`PUT /products/:id/recipe`, custo estimado antes e depois), **custo de
@@ -1086,7 +1100,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   e mudança do contato de privacidade (anterior e novo). **Sem dado pessoal de cliente** em
   `details`: só ids, valores, perfis e categorias (nada de nome, telefone, endereço, motivo
   digitado nem IP de cliente; o IP de rede liberada vai mascarado). `user_id` null = o próprio
-  sistema (retenção automática).
+  sistema (retenção automática e recusa automática do pedido do site, que leva `automatic`).
 - `GET /audit?from=&to=&action=&userId=&page=&pageSize=` (dono/gerente): mais recentes
   primeiro, com `username` e `userName` de quem fez (do próprio registro); datas no fuso do
   restaurante; `pageSize` até 200 (padrão 50). Devolve `{ items, total, page, pageSize }`.

@@ -10,6 +10,7 @@ import type { ProductsService } from "../products/products.service.js";
 import { CUSTOMER_LIMITS, normalizePhone } from "../customers/customers.service.js";
 import {
   MAX_CUSTOMER_ORDER_UNITS,
+  NOT_ACCEPTED_SQL,
   couponDiscountCents,
   customerOrderSchema,
   toCustomerView,
@@ -21,6 +22,11 @@ import {
 
 /** Pedidos online esperando a equipe aceitar, no total (contra enxurrada de pedidos falsos). */
 export const MAX_WAITING_ONLINE_ORDERS = 30;
+/** Pedido do site que ninguém aceitou nesse tempo é recusado sozinho (2 h). */
+export const ONLINE_AUTO_REJECT_MS = 2 * 60 * 60 * 1000;
+/** De quanto em quanto tempo o servidor confere os pedidos parados. */
+export const ONLINE_AUTO_REJECT_CHECK_MS = 5 * 60 * 1000;
+export const AUTO_REJECT_REASON = "Recusado automaticamente: a loja não confirmou em 2 horas";
 /** Pedidos esperando a equipe com o mesmo telefone. */
 export const MAX_WAITING_PER_PHONE = 2;
 /** Gorjeta: até este valor (R$ 200,00). */
@@ -421,13 +427,40 @@ export class OnlineOrdersService {
     return total;
   }
 
+  /**
+   * Recusa os pedidos do site que esperam a equipe há mais de 2 h (nenhum item enviado à
+   * cozinha). Nada foi cobrado nem baixado do estoque; o cliente vê "Não aceito pela loja" e o
+   * cupom volta a ficar livre. Na trilha entra como cancelamento sem usuário (automático).
+   */
+  expireStale(now = Date.now()): number {
+    const cutoff = new Date(now - ONLINE_AUTO_REJECT_MS).toISOString();
+    const ids = this.db
+      .prepare(
+        `SELECT o.id FROM orders o
+         WHERE o.source = 'cliente' AND o.type != 'mesa' AND o.status = 'aberto' AND o.created_at < ? AND ${NOT_ACCEPTED_SQL}`,
+      )
+      .all(cutoff) as { id: number }[];
+    // Um item que já foi à cozinha (sent_at), mesmo cancelado depois (troca de prato), quer dizer
+    // que a loja aceitou: esse pedido nunca é recusado sozinho (NOT_ACCEPTED_SQL / wasAccepted).
+    let n = 0;
+    for (const { id } of ids) {
+      try {
+        this.deps.orders.rejectCustomerOrder(id, { reason: AUTO_REJECT_REASON }, null, { automatic: true });
+        n++;
+      } catch (err) {
+        // Cada recusa é uma transação própria: a falha de uma não desfaz as outras. Só o id no log.
+        console.error(`Recusa automática do pedido #${id} falhou:`, err instanceof Error ? err.message : err);
+      }
+    }
+    return n;
+  }
+
   /** Pedidos online esperando a equipe (nenhum item enviado), no total e por telefone. */
   private waiting(): { total: number; byPhone: Map<string, number> } {
     const rows = this.db
       .prepare(
         `SELECT o.customer_phone AS phone, COUNT(*) AS n FROM orders o
-         WHERE o.source = 'cliente' AND o.type != 'mesa' AND o.status = 'aberto'
-           AND NOT EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.status NOT IN ('pendente','cancelado'))
+         WHERE o.source = 'cliente' AND o.type != 'mesa' AND o.status = 'aberto' AND ${NOT_ACCEPTED_SQL}
          GROUP BY o.customer_phone`,
       )
       .all() as Row[];

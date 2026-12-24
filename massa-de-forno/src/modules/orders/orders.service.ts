@@ -696,8 +696,9 @@ export class OrdersService {
       const leaves = this.leafRows(orderId);
       if (!leaves.length) throw new AppError("Pedido sem itens não pode ir para a cozinha");
       if (leaves.some((i) => i.status === "pendente")) {
-        // Pedido do QR só vai para a cozinha quando o salão confirma (POST /orders/:id/send).
-        if (o.source === "cliente") {
+        // Pedido do cliente (QR/site) ainda não aceito só vai para a cozinha quando a equipe
+        // confirma (POST /orders/:id/send). Depois de aceito, item novo (troca) segue normal.
+        if (o.source === "cliente" && !wasAccepted(o)) {
           throw new ConflictError(`Pedido #${orderId} veio do QR code: o garçom confirma no PDV antes de ir para a cozinha`);
         }
         this.sendPending(orderId);
@@ -838,8 +839,8 @@ export class OrdersService {
     orderId: number,
     input: z.input<typeof cancelSchema>,
     actorId: number | null = null,
-    /** Pedido do QR recusado pelo garçom (vai no details da trilha). */
-    opts: { rejectedQr?: boolean } = {},
+    /** Pedido do cliente recusado (QR da mesa ou site; manual ou automático), para a trilha. */
+    opts: { rejected?: "qr" | "site"; automatic?: boolean } = {},
   ): Order {
     const { reason } = cancelSchema.parse(input);
     return transaction(this.db, () => {
@@ -860,7 +861,12 @@ export class OrdersService {
         action: "pedido.cancelar",
         entity: "pedido",
         entityId: orderId,
-        details: { previousStatus: before.status, ...(opts.rejectedQr ? { rejectedQr: true } : {}) },
+        details: {
+          previousStatus: before.status,
+          ...(opts.rejected === "qr" ? { rejectedQr: true } : {}),
+          ...(opts.rejected === "site" ? { rejectedSite: true } : {}),
+          ...(opts.automatic ? { automatic: true } : {}),
+        },
       });
       return this.get(orderId);
     });
@@ -931,14 +937,20 @@ export class OrdersService {
    * brincadeira, mesa errada...). Se foi o QR que abriu a conta e ela ficou vazia, a conta é
    * cancelada e a mesa volta a ficar livre.
    */
-  rejectCustomerOrder(orderId: number, input: z.input<typeof cancelSchema>, actorId: number | null = null): Order {
+  rejectCustomerOrder(
+    orderId: number,
+    input: z.input<typeof cancelSchema>,
+    actorId: number | null = null,
+    /** Recusa automática do pedido do site parado (vai como `automatic` na trilha). */
+    opts: { automatic?: boolean } = {},
+  ): Order {
     return transaction(this.db, () => {
       const o = this.assertActive(orderId);
-      if (o.source !== "cliente") throw new ConflictError("Só pedidos feitos pelo QR code podem ser recusados");
-      if (o.items.some((i) => i.status !== "pendente" && i.status !== "cancelado")) {
+      if (o.source !== "cliente") throw new ConflictError("Só pedidos feitos pelo cliente (QR ou site) podem ser recusados");
+      if (wasAccepted(o)) {
         throw new ConflictError("Este pedido já foi enviado à cozinha; para cancelar, chame o gerente");
       }
-      const canceled = this.cancel(orderId, input, actorId, { rejectedQr: true });
+      const canceled = this.cancel(orderId, input, actorId, { rejected: o.type === "mesa" ? "qr" : "site", automatic: opts.automatic });
       if (o.billId) this.cancelBillOpenedByQr(o.billId);
       return canceled;
     });
@@ -949,8 +961,7 @@ export class OrdersService {
     const row = this.db
       .prepare(
         `SELECT COUNT(*) AS n FROM orders o
-         WHERE o.bill_id = ? AND o.source = 'cliente' AND o.status = 'aberto'
-           AND NOT EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.status NOT IN ('pendente','cancelado'))
+         WHERE o.bill_id = ? AND o.source = 'cliente' AND o.status = 'aberto' AND ${NOT_ACCEPTED_SQL}
            AND EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.status = 'pendente')`,
       )
       .get(billId) as { n: number };
@@ -1366,13 +1377,27 @@ export class OrdersService {
 // Funções puras (sem banco) — fáceis de testar e entender
 // ---------------------------------------------------------------------------
 
+/**
+ * A loja já aceitou o pedido? Sim se algum item (ou escolha de combo) já foi à cozinha, mesmo que
+ * tenha sido cancelado depois (troca de prato). Regra única para a caixa de "para confirmar", a
+ * recusa (manual ou automática), os limites de pedidos esperando e o que o cliente vê.
+ */
+export function wasAccepted(o: Order): boolean {
+  return o.items.some((i) => i.times.sentAt !== null || i.children.some((c) => c.times.sentAt !== null));
+}
+
+/** O mesmo que `!wasAccepted`, em SQL, para o pedido `o`. */
+export const NOT_ACCEPTED_SQL = `NOT EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id
+  AND (i.sent_at IS NOT NULL OR i.status NOT IN ('pendente','cancelado')))`;
+
 /** O pedido como o cliente do QR code vê: nomes, quantidades, total e uma situação simples. */
 export function toCustomerView(o: Order): CustomerOrderView {
   const items = o.items.filter((i) => i.status !== "cancelado");
   let status: CustomerOrderStatus;
   if (o.status === "cancelado") status = "recusado";
   else if (o.status === "fechado") status = "fechado";
-  else if (items.every((i) => i.status === "pendente")) status = "aguardando";
+  // Aceito e com um prato novo ainda pendente (troca): para o cliente segue "na cozinha".
+  else if (!wasAccepted(o)) status = "aguardando";
   else if (o.status === "pronto" || o.status === "entregue") status = o.status;
   else status = "na_cozinha";
   return {

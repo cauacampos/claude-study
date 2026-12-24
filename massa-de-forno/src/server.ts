@@ -1,6 +1,7 @@
 import { openDatabase } from "./db/connection.js";
 import { createApp } from "./app.js";
 import { RETENTION_INTERVAL_MS } from "./modules/privacy/privacy.service.js";
+import { ONLINE_AUTO_REJECT_CHECK_MS } from "./modules/online/online.service.js";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const DB_PATH = process.env.DB_PATH ?? "data/massa-de-forno.db";
@@ -39,6 +40,18 @@ function runRetention() {
 }
 runRetention();
 setInterval(runRetention, RETENTION_INTERVAL_MS).unref();
+
+/** Pedido do site sem resposta da loja em 2 h: recusado sozinho. Só a contagem no log. */
+function expireOnlineOrders() {
+  try {
+    const n = services.online.expireStale();
+    if (n) console.log(`Pedidos do site recusados por falta de resposta (2 h): ${n}`);
+  } catch (err) {
+    console.error("Recusa automática de pedidos do site falhou:", err instanceof Error ? err.message : err);
+  }
+}
+expireOnlineOrders();
+setInterval(expireOnlineOrders, ONLINE_AUTO_REJECT_CHECK_MS).unref();
 
 app.listen(PORT, () => {
   console.log(`Massa de Forno API rodando em http://localhost:${PORT} (banco: ${DB_PATH})`);

@@ -7,6 +7,8 @@ export const MAX_PER_LINE = 20;
 export const MAX_UNITS = 30;
 /** Observação por item (a mesma da API e da janela do combo). */
 export const MAX_NOTES = 140;
+/** Pedido do site que ninguém aceita nesse tempo é recusado sozinho (igual a ONLINE_AUTO_REJECT_MS na API). */
+export const AUTO_REJECT_MINUTES = 120;
 
 export const PAYMENT_LABEL: Record<PaymentPreference, string> = {
   pix: "Pix",
