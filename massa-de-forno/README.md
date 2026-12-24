@@ -167,7 +167,11 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   o garçom). Botão grande por comanda (**Começar** → **Pronto** → **Entregue**); se os itens
   de uma comanda estão na fila e em preparo, cada item ganha seu botão e a comanda fica na
   coluna do mais atrasado; o que já ficou pronto vai para **Prontos** num cartão "parte do
-  pedido" (ex.: a bebida do bar sai antes da lasanha). Se o botão da comanda falha em algum
+  pedido" (ex.: a bebida do bar sai antes da lasanha). Além dos botões, dá para **segurar a
+  comanda e soltar em outra etapa**: no computador, arrastando com o mouse até a coluna; no
+  celular e no tablet em pé, segurando o dedo na comanda e soltando nas áreas que aparecem embaixo. Só anda para
+  a frente, como os botões, e pode pular direto de **Na fila** para **Prontos** (`Esc` ou soltar
+  fora cancela). Se o botão da comanda falha em algum
   item, os outros avançam e a tela diz quais não foram. Cronômetro por comanda: laranja a partir de 10 min do envio e
   vermelho a partir de 20 (nos prontos, 5 e 10 min esperando o garçom). Filtro por setor
   (cozinha, bar...), guardado no aparelho. **Ligar som**: um "plim" a cada comanda nova (o

@@ -31,6 +31,11 @@ export function actionFor(status: KitchenItemStatus) {
   return STAGES[RANK[status]]!.action;
 }
 
+/** Etapas por onde o item passa para ir de `from` até `to` (sem contar `to`). */
+export function stagesBetween(from: KitchenItemStatus, to: KitchenItemStatus) {
+  return STAGES.slice(RANK[from], RANK[to]).map((s) => s.status);
+}
+
 /**
  * Agrupa os itens em comandas (pedido + envio), da mais antiga para a mais nova. O que já está
  * pronto vai para uma comanda à parte em "Prontos", para o garçom levar (ex.: a bebida do bar

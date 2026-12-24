@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Bell, BellOff, Bike, ChefHat, Clock, MessageSquareText, RefreshCw, ShoppingBag, UtensilsCrossed } from "lucide-react";
 import { ApiError, api } from "../../api/client";
 import type { KitchenEntry, KitchenItemStatus } from "../../api/types";
@@ -10,9 +10,11 @@ import {
   lateness,
   minutesSince,
   sectorLabel,
+  stagesBetween,
   ticketTitle,
   type KitchenTicket,
 } from "./tickets";
+import { canDrop, useTicketDrag } from "./useTicketDrag";
 
 const SECTOR_KEY = "mdf.cozinha.setor";
 const SOUND_KEY = "mdf.cozinha.som";
@@ -43,6 +45,8 @@ export function KitchenPage() {
   const [sector, setSector] = useState<string>(() => localStorage.getItem(SECTOR_KEY) ?? "");
   const [tab, setTab] = useState<KitchenItemStatus>("na_fila");
   const [busy, setBusy] = useState<Set<number>>(new Set());
+  /** Itens soltos em outra etapa: já aparecem nela enquanto a API confirma. */
+  const [moved, setMoved] = useState<Map<number, KitchenItemStatus>>(new Map());
   const [actionError, setActionError] = useState<string | null>(null);
   const [sound, setSound] = useState(() => localStorage.getItem(SOUND_KEY) === "1");
   const audio = useRef<AudioContext | null>(null);
@@ -55,10 +59,10 @@ export function KitchenPage() {
     return [...all].sort();
   }, [data, sector]);
 
-  const tickets = useMemo(
-    () => groupTickets((data ?? []).filter((e) => !sector || e.sector === sector), data ?? []),
-    [data, sector],
-  );
+  const tickets = useMemo(() => {
+    const all = (data ?? []).map((e) => ({ ...e, status: moved.get(e.itemId) ?? e.status }));
+    return groupTickets(all.filter((e) => !sector || e.sector === sector), all);
+  }, [data, sector, moved]);
   const byStage = (s: KitchenItemStatus) => tickets.filter((t) => t.stage === s);
 
   // Comanda nova na fila: toca o aviso (não na primeira carga da tela).
@@ -140,10 +144,10 @@ export function KitchenPage() {
   }, [actionError]);
 
   /**
-   * Avança itens uma etapa, um por vez (cada um é uma chamada). Um item que falha não impede
-   * os outros; no fim, avisa quais não avançaram.
+   * Avança itens uma etapa (ou até a etapa `to`), um por vez (cada passo é uma chamada). Um item
+   * que falha não impede os outros; no fim, avisa quais não avançaram.
    */
-  const advance = async (items: KitchenEntry[]) => {
+  const advance = async (items: KitchenEntry[], to?: KitchenItemStatus) => {
     setActionError(null);
     setBusy((b) => new Set([...b, ...items.map((i) => i.itemId)]));
     const changed: string[] = [];
@@ -152,7 +156,9 @@ export function KitchenPage() {
     try {
       for (const i of items) {
         try {
-          await api(`/orders/${i.orderId}/items/${i.itemId}/advance`, { method: "POST", body: { from: i.status } });
+          for (const from of to ? stagesBetween(i.status, to) : [i.status]) {
+            await api(`/orders/${i.orderId}/items/${i.itemId}/advance`, { method: "POST", body: { from } });
+          }
         } catch (e) {
           if (e instanceof ApiError && e.status === 409) changed.push(i.productName);
           else {
@@ -179,6 +185,20 @@ export function KitchenPage() {
       });
     }
   };
+
+  /** Comanda solta em outra etapa: leva junto o que ainda está atrás dela (o mesmo que os botões). */
+  const moveTo = async (t: KitchenTicket, to: KitchenItemStatus) => {
+    const items = t.items.filter((i) => canDrop(i.status, to));
+    if (!items.length || items.some((i) => busy.has(i.itemId))) return;
+    setMoved((m) => new Map([...m, ...items.map((i) => [i.itemId, to] as const)]));
+    await advance(items, to);
+    setMoved((m) => {
+      const next = new Map(m);
+      for (const i of items) next.delete(i.itemId);
+      return next;
+    });
+  };
+  const { drag, start } = useTicketDrag((t, to) => void moveTo(t, to));
 
   return (
     <div className="page kds" data-tab={tab}>
@@ -238,7 +258,12 @@ export function KitchenPage() {
           {STAGES.map((s) => {
             const list = byStage(s.status);
             return (
-              <section key={s.status} className={`kds__col kds__col--${s.status}`} aria-label={s.label}>
+              <section
+                key={s.status}
+                className={`kds__col kds__col--${s.status} ${drag && canDrop(drag.from, s.status) ? "kds__col--target" : ""} ${drag?.over === s.status ? "is-over" : ""}`}
+                aria-label={s.label}
+                data-drop-col={s.status}
+              >
                 <h2 className="kds__col-title">
                   {s.label} <span className="tab__count">{list.length}</span>
                 </h2>
@@ -247,11 +272,24 @@ export function KitchenPage() {
                     {s.status === "na_fila" ? "Nenhuma comanda esperando." : s.status === "em_preparo" ? "Nada no fogo agora." : "Nada esperando o garçom."}
                   </p>
                 ) : (
-                  list.map((t) => <TicketCard key={t.key} ticket={t} now={now} busy={busy} onAdvance={advance} />)
+                  list.map((t) => (
+                    <TicketCard key={t.key} ticket={t} now={now} busy={busy} dragging={drag?.key === t.key} onAdvance={advance} onGrab={start} />
+                  ))
                 )}
               </section>
             );
           })}
+        </div>
+      )}
+
+      {/* Celular e tablet mostram uma etapa por vez: com a comanda na mão, as outras viram áreas de soltar. */}
+      {drag && (
+        <div className="kds-drop" aria-hidden>
+          {STAGES.filter((s) => canDrop(drag.from, s.status)).map((s) => (
+            <span key={s.status} data-drop-zone={s.status} className={`kds-drop__zone ${drag.over === s.status ? "is-over" : ""}`}>
+              {s.label}
+            </span>
+          ))}
         </div>
       )}
     </div>
@@ -262,22 +300,31 @@ function TicketCard({
   ticket: t,
   now,
   busy,
+  dragging,
   onAdvance,
+  onGrab,
 }: {
   ticket: KitchenTicket;
   now: Date;
   busy: Set<number>;
+  dragging: boolean;
   onAdvance: (items: KitchenEntry[]) => Promise<void>;
+  onGrab: (ticket: KitchenTicket, e: ReactPointerEvent<HTMLElement>) => void;
 }) {
   const late = lateness(t, now);
   const TypeIcon = t.orderType === "mesa" ? UtensilsCrossed : t.orderType === "balcao" ? ShoppingBag : Bike;
   const stageItems = t.items.filter((i) => i.status === t.stage);
   const mixed = t.items.some((i) => i.status !== t.stage);
   const anyBusy = t.items.some((i) => busy.has(i.itemId));
+  // "Prontos" é a última coluna: dali o garçom leva, pelo botão "Entregue".
+  const grab = t.stage !== "pronto" && !anyBusy;
   const minutes = minutesSince(t.stage === "pronto" ? t.stageSince : t.sentAt, now);
 
   return (
-    <article className={`card kds-ticket kds-ticket--${late}`}>
+    <article
+      className={`card kds-ticket kds-ticket--${late} ${grab ? "kds-ticket--grab" : ""} ${dragging ? "is-dragging" : ""}`}
+      onPointerDown={grab ? (e) => onGrab(t, e) : undefined}
+    >
       <header className="kds-ticket__head">
         <div>
           <h3>
