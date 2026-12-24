@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { z } from "zod";
 import type { Database } from "../../db/connection.js";
 import { AppError } from "../../shared/errors.js";
@@ -63,6 +64,15 @@ interface Sale {
   leafItems: OrderItem[];
 }
 
+/** Onde achar uma venda paga: o que basta para dividir o período em lotes. */
+type SaleRef = { mesa: boolean; id: number; closed_at: string };
+
+/**
+ * Vendas carregadas de cada vez. A API é um processo só: um período longo de uma vez deixaria o
+ * caixa e a cozinha esperando (e encheria a memória). Entre um lote e outro ela atende as outras telas.
+ */
+const SALES_PER_BATCH = 250;
+
 const WEEKDAY_NAMES = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 
 // ---------------------------------------------------------------------------
@@ -116,11 +126,15 @@ export interface ProductRanking {
  * Relatórios somente-leitura. As datas são as do fuso do restaurante
  * (APP_TIMEZONE): uma venda fechada às 22h30 de segunda conta na segunda,
  * mesmo que em UTC já seja terça.
+ *
+ * Os que percorrem as vendas andam em lotes (`saleBatches`) e por isso são assíncronos. `signal`
+ * interrompe o relatório no próximo lote, quando quem pediu já desistiu.
  */
 export class ReportsService {
   constructor(
     private readonly db: Database,
     private readonly deps: { orders: OrdersService; bills: BillsService },
+    private readonly salesPerBatch = SALES_PER_BATCH,
   ) {}
 
   /** As datas que um filtro alcança (a tela mostra desde quando vai "todo o período"). */
@@ -131,27 +145,34 @@ export class ReportsService {
   // -------------------------------------------------------------------------
   // Resumo
   // -------------------------------------------------------------------------
-  summary(input: z.input<typeof periodSchema> = {}): Summary {
+  async summary(input: z.input<typeof periodSchema> = {}, signal?: AbortSignal): Promise<Summary> {
     const period = this.period(input);
-    const sales = this.sales(period);
     const now = today();
 
     const byChannel: Record<string, { sales: number; revenueCents: number }> = {};
-    for (const s of sales) {
-      const c = (byChannel[s.kind] ??= { sales: 0, revenueCents: 0 });
-      c.sales++;
-      c.revenueCents += s.totalCents;
-    }
-    const payments = this.salePayments(sales);
     const byPaymentMethod: Record<string, number> = {};
+    let closedSales = 0;
+    let revenueCents = 0;
+    let tipsCents = 0;
     let feesCents = 0;
-    for (const p of payments) {
-      byPaymentMethod[p.payment_method] = (byPaymentMethod[p.payment_method] ?? 0) + p.amount_cents;
-      feesCents += p.fee_cents;
+    for await (const sales of this.saleBatches(period, signal)) {
+      closedSales += sales.length;
+      for (const s of sales) {
+        const c = (byChannel[s.kind] ??= { sales: 0, revenueCents: 0 });
+        c.sales++;
+        c.revenueCents += s.totalCents;
+        revenueCents += s.totalCents;
+        tipsCents += s.tipCents;
+      }
+      for (const p of this.salePayments(sales)) {
+        byPaymentMethod[p.payment_method] = (byPaymentMethod[p.payment_method] ?? 0) + p.amount_cents;
+        feesCents += p.fee_cents;
+      }
     }
-    const revenueCents = sales.reduce((sum, s) => sum + s.totalCents, 0);
     const canceled = this.inPeriod(
-      this.db.prepare("SELECT closed_at FROM orders WHERE status = 'cancelado' AND closed_at IS NOT NULL").all() as Row[],
+      this.db
+        .prepare("SELECT closed_at FROM orders WHERE status = 'cancelado' AND closed_at BETWEEN ? AND ?")
+        .all(...this.utcWindow(period)) as Row[],
       "closed_at",
       period,
     ).length;
@@ -162,14 +183,14 @@ export class ReportsService {
     return {
       period,
       sales: {
-        closedSales: sales.length,
+        closedSales,
         canceledOrders: canceled,
         revenueCents,
         feesCents,
         netRevenueCents: revenueCents - feesCents,
-        averageTicketCents: sales.length ? Math.round(revenueCents / sales.length) : 0,
+        averageTicketCents: closedSales ? Math.round(revenueCents / closedSales) : 0,
         /** Gorjetas recebidas (fora do faturamento; a repassar à equipe). */
-        tipsCents: sales.reduce((sum, s) => sum + s.tipCents, 0),
+        tipsCents,
         byPaymentMethod,
         byChannel,
       },
@@ -210,11 +231,14 @@ export class ReportsService {
   // -------------------------------------------------------------------------
   // Produtos: mais e menos vendidos, curva ABC
   // -------------------------------------------------------------------------
-  products(input: z.input<typeof periodSchema> = {}): { period: Period; revenueCents: number; products: ProductRanking[] } {
+  async products(
+    input: z.input<typeof periodSchema> = {},
+    signal?: AbortSignal,
+  ): Promise<{ period: Period; revenueCents: number; products: ProductRanking[] }> {
     const period = this.period(input);
     const byProduct = new Map<number, { quantity: number; revenueCents: number }>();
-    for (const s of this.sales(period)) {
-      for (const i of s.items) {
+    for await (const sales of this.saleBatches(period, signal)) {
+      for (const i of sales.flatMap((s) => s.items)) {
         const p = byProduct.get(i.productId) ?? { quantity: 0, revenueCents: 0 };
         p.quantity += i.quantity;
         p.revenueCents += i.totalCents;
@@ -253,26 +277,12 @@ export class ReportsService {
    * CMV real = custo do que a cozinha consumiu no período (baixas dos pedidos,
    * ao custo dos lotes usados) comparado ao faturamento de produtos.
    */
-  cmv(input: z.input<typeof periodSchema> = {}) {
+  async cmv(input: z.input<typeof periodSchema> = {}, signal?: AbortSignal) {
     const period = this.period(input);
-    const productRevenue = this.sales(period).reduce((s, x) => s + x.subtotalCents, 0);
-    const movements = this.movements(period, "m.type = 'consumo'");
-    const byIngredient = new Map<number, { ingredientId: number; name: string; unit: string; quantity: number; costCents: number }>();
-    let cmvCents = 0;
-    for (const m of movements) {
-      const cost = -m.cost_cents;
-      cmvCents += cost;
-      const e = byIngredient.get(m.ingredient_id) ?? {
-        ingredientId: m.ingredient_id,
-        name: m.name,
-        unit: m.unit,
-        quantity: 0,
-        costCents: 0,
-      };
-      e.quantity = round3(e.quantity - m.quantity);
-      e.costCents += cost;
-      byIngredient.set(m.ingredient_id, e);
-    }
+    let productRevenue = 0;
+    for await (const sales of this.saleBatches(period, signal)) productRevenue += sales.reduce((s, x) => s + x.subtotalCents, 0);
+    const byIngredient = await this.consumption(period, signal);
+    const cmvCents = byIngredient.reduce((s, i) => s + i.costCents, 0);
     return {
       period,
       productRevenueCents: productRevenue,
@@ -280,14 +290,14 @@ export class ReportsService {
       /** CMV / faturamento de produtos (restaurantes costumam mirar 25–35%). */
       cmvPercent: productRevenue ? round2((cmvCents / productRevenue) * 100) : 0,
       grossMarginCents: productRevenue - cmvCents,
-      byIngredient: [...byIngredient.values()].sort((a, b) => b.costCents - a.costCents),
+      byIngredient,
     };
   }
 
   // -------------------------------------------------------------------------
   // Vendas por hora e dia da semana
   // -------------------------------------------------------------------------
-  salesByTime(input: z.input<typeof periodSchema> = {}) {
+  async salesByTime(input: z.input<typeof periodSchema> = {}, signal?: AbortSignal) {
     const period = this.period(input);
     const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, sales: 0, revenueCents: 0 }));
     const byWeekday = WEEKDAY_NAMES.map((name, weekday) => ({
@@ -298,18 +308,21 @@ export class ReportsService {
       revenueCents: 0,
       averageRevenuePerDayCents: 0,
     }));
-    const sales = this.sales(period);
+    let firstSale: string | null = null;
+    for await (const sales of this.saleBatches(period, signal)) {
+      firstSale ??= sales[0]!.date;
+      for (const s of sales) {
+        byHour[s.hour]!.sales++;
+        byHour[s.hour]!.revenueCents += s.totalCents;
+        byWeekday[s.weekday]!.sales++;
+        byWeekday[s.weekday]!.revenueCents += s.totalCents;
+      }
+    }
     // Em "todo o período", a média conta desde a primeira venda: os dias de cadastro e de estoque
     // antes de abrir não são dias de venda.
-    const firstDay = input.all && sales[0] ? sales[0].date : period.from;
+    const firstDay = input.all && firstSale ? firstSale : period.from;
     for (let d = firstDay; d <= period.to; d = addDays(d, 1)) {
       byWeekday[new Date(`${d}T12:00:00Z`).getUTCDay()]!.days++;
-    }
-    for (const s of sales) {
-      byHour[s.hour]!.sales++;
-      byHour[s.hour]!.revenueCents += s.totalCents;
-      byWeekday[s.weekday]!.sales++;
-      byWeekday[s.weekday]!.revenueCents += s.totalCents;
     }
     for (const w of byWeekday) w.averageRevenuePerDayCents = w.days ? Math.round(w.revenueCents / w.days) : 0;
     return { period, byHour, byWeekday };
@@ -322,19 +335,21 @@ export class ReportsService {
    * Por quem atendeu: na mesa, quem abriu a conta; no balcão/delivery, quem
    * lançou o pedido. Traz ticket médio e os 10% de serviço gerados.
    */
-  waiters(input: z.input<typeof periodSchema> = {}) {
+  async waiters(input: z.input<typeof periodSchema> = {}, signal?: AbortSignal) {
     const period = this.period(input);
     const names = new Map(
       (this.db.prepare("SELECT id, name, role FROM users").all() as Row[]).map((u) => [u.id as number, u]),
     );
     const byUser = new Map<number | null, { sales: number; revenueCents: number; serviceFeeCents: number; items: number }>();
-    for (const s of this.sales(period)) {
-      const e = byUser.get(s.userId) ?? { sales: 0, revenueCents: 0, serviceFeeCents: 0, items: 0 };
-      e.sales++;
-      e.revenueCents += s.totalCents;
-      e.serviceFeeCents += s.serviceFeeCents;
-      e.items += s.items.reduce((n, i) => n + i.quantity, 0);
-      byUser.set(s.userId, e);
+    for await (const sales of this.saleBatches(period, signal)) {
+      for (const s of sales) {
+        const e = byUser.get(s.userId) ?? { sales: 0, revenueCents: 0, serviceFeeCents: 0, items: 0 };
+        e.sales++;
+        e.revenueCents += s.totalCents;
+        e.serviceFeeCents += s.serviceFeeCents;
+        e.items += s.items.reduce((n, i) => n + i.quantity, 0);
+        byUser.set(s.userId, e);
+      }
     }
     return {
       period,
@@ -357,38 +372,34 @@ export class ReportsService {
   // Tempos de preparo
   // -------------------------------------------------------------------------
   /** Médias de fila, preparo e espera por produto e por setor (itens vendidos no período). */
-  prepTimes(input: z.input<typeof periodSchema> = {}) {
+  async prepTimes(input: z.input<typeof periodSchema> = {}, signal?: AbortSignal) {
     const period = this.period(input);
-    type Acc = { name: string; sector: string; count: number; queue: number[]; prep: number[]; total: number[] };
-    const byProduct = new Map<number, Acc>();
-    for (const s of this.sales(period)) {
-      for (const i of s.leafItems) {
+    type Acc = { count: number; queue: Minutes; prep: Minutes; total: Minutes };
+    const empty = (): Acc => ({ count: 0, queue: new Minutes(), prep: new Minutes(), total: new Minutes() });
+    const byProduct = new Map<number, Acc & { name: string; sector: string }>();
+    const sectors = new Map<string, Acc>();
+    for await (const sales of this.saleBatches(period, signal)) {
+      for (const i of sales.flatMap((s) => s.leafItems)) {
         if (i.status === "cancelado") continue;
-        const a = byProduct.get(i.productId) ?? { name: i.productName, sector: i.sector, count: 0, queue: [], prep: [], total: [] };
-        a.count += i.quantity;
-        if (i.times.queueMinutes !== null) a.queue.push(i.times.queueMinutes);
-        if (i.times.prepMinutes !== null) a.prep.push(i.times.prepMinutes);
-        if (i.times.totalMinutes !== null) a.total.push(i.times.totalMinutes);
-        byProduct.set(i.productId, a);
+        let product = byProduct.get(i.productId);
+        if (!product) byProduct.set(i.productId, (product = { name: i.productName, sector: i.sector, ...empty() }));
+        let sector = sectors.get(product.sector);
+        if (!sector) sectors.set(product.sector, (sector = empty()));
+        for (const a of [product, sector]) {
+          a.count += i.quantity;
+          a.queue.add(i.times.queueMinutes);
+          a.prep.add(i.times.prepMinutes);
+          a.total.add(i.times.totalMinutes);
+        }
       }
     }
-    const view = (a: { count: number; queue: number[]; prep: number[]; total: number[] }) => ({
+    const view = (a: Acc) => ({
       items: a.count,
-      avgQueueMinutes: avg(a.queue),
-      avgPrepMinutes: avg(a.prep),
-      avgTotalMinutes: avg(a.total),
-      // Sem Math.max(...lista) nem push(...lista): uma lista muito longa estoura a pilha.
-      maxTotalMinutes: a.total.length ? a.total.reduce((m, v) => Math.max(m, v)) : null,
+      avgQueueMinutes: a.queue.avg(),
+      avgPrepMinutes: a.prep.avg(),
+      avgTotalMinutes: a.total.avg(),
+      maxTotalMinutes: a.total.max,
     });
-    const sectors = new Map<string, { count: number; queue: number[]; prep: number[]; total: number[] }>();
-    for (const a of byProduct.values()) {
-      const s = sectors.get(a.sector) ?? { count: 0, queue: [], prep: [], total: [] };
-      s.count += a.count;
-      s.queue = s.queue.concat(a.queue);
-      s.prep = s.prep.concat(a.prep);
-      s.total = s.total.concat(a.total);
-      sectors.set(a.sector, s);
-    }
     return {
       period,
       bySector: [...sectors.entries()].map(([sector, a]) => ({ sector, ...view(a) })),
@@ -404,7 +415,7 @@ export class ReportsService {
   /** Saídas manuais (quebra, vencimento, descarte de lote) e ajustes para menos no inventário. */
   losses(input: z.input<typeof periodSchema> = {}) {
     const period = this.period(input);
-    const rows = this.movements(period, "(m.type = 'saida' OR (m.type = 'ajuste' AND m.quantity < 0))");
+    const rows = this.movements(period, "m.type IN ('saida', 'ajuste') AND (m.type = 'saida' OR m.quantity < 0)");
     const byIngredient = new Map<number, { ingredientId: number; name: string; unit: string; quantity: number; costCents: number }>();
     const byReason = new Map<string, number>();
     let saida = 0;
@@ -451,7 +462,7 @@ export class ReportsService {
    * vencimento. Compras de fornecedor não entram como despesa: viram estoque
    * e aparecem no CMV quando são consumidas.
    */
-  dre(input: z.input<typeof dreSchema> = {}) {
+  async dre(input: z.input<typeof dreSchema> = {}, signal?: AbortSignal) {
     const d = dreSchema.parse(input);
     let period: Period;
     if (d.from || d.to) period = this.period({ from: d.from, to: d.to });
@@ -461,8 +472,8 @@ export class ReportsService {
       const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
       period = { from: `${month}-01`, to: `${month}-${String(last).padStart(2, "0")}` };
     }
-    const summary = this.summary(period);
-    const cmv = this.cmv(period);
+    const summary = await this.summary(period, signal);
+    const cmv = await this.cmv(period, signal);
     const losses = this.losses(period);
     const expenses = this.db
       .prepare(
@@ -576,8 +587,7 @@ export class ReportsService {
 
   /** Filtra linhas pela data local de um campo ISO. A consulta SQL já veio com folga de um dia. */
   private inPeriod<T extends Row>(rows: T[], field: string, period: Period): T[] {
-    // Converter a data é caro, e só decide nas pontas: o dia local nunca passa de um dia do dia UTC.
-    const [insideFrom, insideTo] = [addDays(period.from, 1) + "T99", addDays(period.to, -1)];
+    const [insideFrom, insideTo] = this.insideWindow(period);
     return rows.filter((r) => {
       if (r[field] > insideFrom && r[field] < insideTo) return true;
       const date = localParts(r[field]).date;
@@ -590,23 +600,43 @@ export class ReportsService {
     return [addDays(period.from, -1), addDays(period.to, 1) + "T99"];
   }
 
-  /** Vendas pagas no período. */
-  private sales(period: Period): Sale[] {
+  /**
+   * Miolo do período em UTC (sem as pontas): dali para dentro a data local está sempre no período,
+   * porque o dia local nunca passa de um dia do dia UTC. Só nas pontas é preciso converter a data.
+   */
+  private insideWindow(period: Period): [string, string] {
+    return [addDays(period.from, 1) + "T99", addDays(period.to, -1)];
+  }
+
+  /**
+   * Vendas pagas no período, da mais antiga para a mais nova, um lote de cada vez. Entre os lotes
+   * a API atende as outras telas. Os lotes nunca vêm vazios.
+   */
+  private async *saleBatches(period: Period, signal?: AbortSignal): AsyncGenerator<Sale[]> {
     const [a, b] = this.utcWindow(period);
-    const bills = this.inPeriod(
-      this.db.prepare("SELECT id, closed_at FROM table_bills WHERE status = 'paga' AND closed_at BETWEEN ? AND ?").all(a, b) as Row[],
+    const bills = this.db.prepare("SELECT id, closed_at FROM table_bills WHERE status = 'paga' AND closed_at BETWEEN ? AND ?").all(a, b) as Row[];
+    const orders = this.db
+      .prepare("SELECT id, closed_at FROM orders WHERE status = 'fechado' AND type != 'mesa' AND closed_at BETWEEN ? AND ?")
+      .all(a, b) as Row[];
+    const refs: SaleRef[] = this.inPeriod(
+      [
+        ...bills.map((r) => ({ mesa: true, id: r.id as number, closed_at: r.closed_at as string })),
+        ...orders.map((r) => ({ mesa: false, id: r.id as number, closed_at: r.closed_at as string })),
+      ],
       "closed_at",
       period,
-    );
-    const orders = this.inPeriod(
-      this.db
-        .prepare("SELECT id, closed_at FROM orders WHERE status = 'fechado' AND type != 'mesa' AND closed_at BETWEEN ? AND ?")
-        .all(a, b) as Row[],
-      "closed_at",
-      period,
-    );
+    ).sort((x, y) => (x.closed_at < y.closed_at ? -1 : x.closed_at > y.closed_at ? 1 : 0));
+    for (let i = 0; i < refs.length; i += this.salesPerBatch) {
+      if (i > 0) await nextTurn();
+      signal?.throwIfAborted();
+      const sales = this.loadSales(refs.slice(i, i + this.salesPerBatch));
+      if (sales.length) yield sales;
+    }
+  }
+
+  private loadSales(refs: SaleRef[]): Sale[] {
     const sales: Sale[] = [];
-    for (const bill of this.deps.bills.getSales(bills.map((r) => r.id))) {
+    for (const bill of this.deps.bills.getSales(refs.filter((r) => r.mesa).map((r) => r.id))) {
       sales.push(
         this.toSale("mesa", bill.id, bill.closedAt, bill.openedBy, {
           ...bill.totals,
@@ -616,7 +646,7 @@ export class ReportsService {
         }),
       );
     }
-    for (const o of this.deps.orders.getMany(orders.map((r) => r.id))) {
+    for (const o of this.deps.orders.getMany(refs.filter((r) => !r.mesa).map((r) => r.id))) {
       sales.push(
         this.toSale(o.type as "balcao" | "delivery", o.id, o.closedAt!, o.createdBy, {
           ...o.totals,
@@ -625,7 +655,7 @@ export class ReportsService {
         }),
       );
     }
-    return sales.sort((x, y) => x.closedAt.localeCompare(y.closedAt));
+    return sales.sort((x, y) => (x.closedAt < y.closedAt ? -1 : x.closedAt > y.closedAt ? 1 : 0));
   }
 
   private toSale(
@@ -661,6 +691,54 @@ export class ReportsService {
       .all(JSON.stringify(billIds), JSON.stringify(orderIds)) as Row[];
   }
 
+  /**
+   * O que a cozinha consumiu no período, por insumo, do mais caro para o mais barato. São muitas
+   * linhas (cada item vendido baixa vários insumos): o miolo do período é somado pelo banco, um mês
+   * de cada vez, e só as pontas são lidas linha a linha, para conferir a data local.
+   */
+  private async consumption(period: Period, signal?: AbortSignal) {
+    const totals = new Map<number, { quantity: number; costCents: number }>();
+    const add = (rows: Row[]) => {
+      for (const r of rows) {
+        const e = totals.get(r.ingredient_id) ?? { quantity: 0, costCents: 0 };
+        e.quantity -= r.quantity;
+        e.costCents -= r.cost_cents;
+        totals.set(r.ingredient_id, e);
+      }
+    };
+    const rows = this.db.prepare(
+      `SELECT ingredient_id, quantity, cost_cents, created_at FROM ingredient_movements
+       WHERE type = 'consumo' AND created_at BETWEEN ? AND ?`,
+    );
+    const sum = this.db.prepare(
+      `SELECT ingredient_id, SUM(quantity) AS quantity, SUM(cost_cents) AS cost_cents
+       FROM ingredient_movements INDEXED BY idx_movements_type_date
+       WHERE type = 'consumo' AND created_at > ? AND created_at < ? GROUP BY ingredient_id`,
+    );
+    const [a, b] = this.utcWindow(period);
+    const [insideFrom, insideTo] = this.insideWindow(period);
+    const edges = insideFrom < insideTo ? [[a, insideFrom], [insideTo, b]] : [[a, b]];
+    for (const [x, y] of edges) add(this.inPeriod(rows.all(x!, y!) as Row[], "created_at", period));
+    for (let start = insideFrom; start < insideTo; ) {
+      await nextTurn();
+      signal?.throwIfAborted();
+      const month = addDays(start.slice(0, 10), 31) + "T99";
+      const end = month < insideTo ? month : insideTo;
+      add(sum.all(start, end) as Row[]);
+      start = end;
+    }
+    const names = new Map((this.db.prepare("SELECT id, name, unit FROM ingredients").all() as Row[]).map((i) => [i.id as number, i]));
+    return [...totals.entries()]
+      .map(([ingredientId, t]) => ({
+        ingredientId,
+        name: names.get(ingredientId)!.name as string,
+        unit: names.get(ingredientId)!.unit as string,
+        quantity: round3(t.quantity),
+        costCents: t.costCents,
+      }))
+      .sort((x, y) => y.costCents - x.costCents || x.name.localeCompare(y.name));
+  }
+
   private movements(period: Period, where: string): Row[] {
     const [a, b] = this.utcWindow(period);
     return this.inPeriod(
@@ -682,6 +760,21 @@ function round2(n: number): number {
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
-function avg(values: number[]): number | null {
-  return values.length ? Math.round((values.reduce((s, v) => s + v, 0) / values.length) * 10) / 10 : null;
+
+/** Média e máximo sem guardar cada valor (num período longo são centenas de milhares). */
+class Minutes {
+  private count = 0;
+  private sum = 0;
+  max: number | null = null;
+
+  add(value: number | null): void {
+    if (value === null) return;
+    this.count++;
+    this.sum += value;
+    this.max = Math.max(this.max ?? value, value);
+  }
+
+  avg(): number | null {
+    return this.count ? Math.round((this.sum / this.count) * 10) / 10 : null;
+  }
 }

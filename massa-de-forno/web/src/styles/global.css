@@ -4345,7 +4345,9 @@ button {
   cursor: default;
 }
 
+/* flex: none: a altura é o valor; o rótulo em cima não pode espremer a barra. */
 .columns__bar {
+  flex: none;
   width: 100%;
   max-width: 28px;
   border-radius: 4px 4px 0 0;
@@ -4496,6 +4498,13 @@ button {
   padding: 4px 0;
 }
 
+@media (max-width: 1023px) {
+  /* Sem espaço para o valor em cima de cada coluna: os números ficam em "Ver valores por hora". */
+  .columns__value {
+    display: none;
+  }
+}
+
 @media (max-width: 900px) {
   .report-grid--wide {
     grid-template-columns: 1fr;
@@ -4529,9 +4538,9 @@ button {
     font-size: 0.625rem;
   }
 
-  /* Sem espaço para o valor em cima de cada coluna: os números ficam em "Ver valores por hora". */
-  .columns__value {
-    display: none;
+  /* Casa aberta o dia todo: uma hora sim, outra não. */
+  .columns--crowded .columns__col:nth-child(even) .columns__label {
+    visibility: hidden;
   }
 
   .cash-flow__bar-col {

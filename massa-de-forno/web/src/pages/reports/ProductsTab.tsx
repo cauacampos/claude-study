@@ -1,7 +1,7 @@
 import type { ProductRanking } from "../../api/types";
 import { money } from "../../lib/format";
 import { BarList, ReportState, Stat } from "./charts";
-import { pct, useReport, type Range } from "./period";
+import { num, pct, type Range, useReport } from "./period";
 
 interface Cmv {
   productRevenueCents: number;
@@ -74,7 +74,7 @@ export function ProductsTab({ range }: { range: Range }) {
                           {p.productName}
                           <small className="muted"> · {p.category}</small>
                         </td>
-                        <td className="num">{p.quantity}</td>
+                        <td className="num">{num(p.quantity)}</td>
                         <td className="num">{money(p.revenueCents)}</td>
                         <td className="num">{pct(p.sharePercent)}</td>
                         <td className="num">{pct(p.cumulativePercent)}</td>

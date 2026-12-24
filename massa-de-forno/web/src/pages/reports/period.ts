@@ -51,23 +51,35 @@ export function presetRange(p: Exclude<Preset, "outro" | "tudo">, now = restaura
   }
 }
 
-/** Busca um relatório; refaz quando a consulta muda e descarta respostas atrasadas. */
+/**
+ * Busca um relatório; refaz quando a consulta muda e descarta respostas atrasadas. Ao trocar de
+ * período ou de aba, cancela o pedido: a API para o relatório que ninguém mais vai ver.
+ */
 export function useReport<T>(path: string, query: Record<string, string | number> | null) {
   const [state, setState] = useState<{ key: string; data: T | null; error: string | null }>({ key: "", data: null, error: null });
   const seq = useRef(0);
+  const running = useRef<AbortController | null>(null);
   const key = query ? `${path}?${new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString()}` : "";
 
   const load = useCallback(() => {
     if (!query) return;
     const n = ++seq.current;
+    running.current?.abort();
+    const { signal } = (running.current = new AbortController());
     setState((s) => (s.key === key ? { ...s, error: null } : { key, data: null, error: null }));
-    api<T>(path, { query: Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])) })
+    api<T>(path, { query: Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])), signal })
       .then((data) => n === seq.current && setState({ key, data, error: null }))
       .catch((e) => n === seq.current && setState({ key, data: null, error: e instanceof Error ? e.message : "Erro ao carregar" }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+    return () => {
+      seq.current++;
+      running.current?.abort();
+    };
+  }, [load]);
   const fresh = state.key === key;
   return { data: fresh ? state.data : null, error: fresh ? state.error : null, reload: load };
 }
@@ -76,12 +88,17 @@ export const CHANNEL_LABEL: Record<string, string> = { mesa: "Mesa", balcao: "Ba
 
 export const pct = (n: number) => `${n.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
 
+/** Quantidade com separador de milhar: 109.500. */
+export const num = (n: number) => n.toLocaleString("pt-BR");
+
 /** Minutos médios; null = sem horário registrado (não é "0 min"). */
 export const minutes = (n: number | null) => (n === null ? "—" : n < 1 && n > 0 ? "< 1 min" : `${Math.round(n)} min`);
 
-/** Valor curto para rótulos de gráfico: R$ 950, R$ 1,2 mil. */
+/** Valor curto para rótulos de gráfico (cabe em cima de uma coluna): R$ 950, 1,2 mil, 462 mil, 1,3 mi. */
 export function shortMoney(cents: number) {
   const r = cents / 100;
-  if (r >= 1000) return `R$ ${(r / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
+  const short = (n: number) => n.toLocaleString("pt-BR", { maximumFractionDigits: n < 10 ? 1 : 0 });
+  if (r >= 999_500) return `${short(r / 1_000_000)} mi`;
+  if (r >= 1000) return `${short(r / 1000)} mil`;
   return `R$ ${Math.round(r).toLocaleString("pt-BR")}`;
 }

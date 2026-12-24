@@ -33,7 +33,8 @@ export function BarList({
 
 /**
  * Colunas verticais (ex.: vendas por hora). Cada coluna com valor tem o valor curto escrito em
- * cima (sem depender de hover); o detalhe completo fica no título e na tabela de quem usa.
+ * cima (sem depender de hover); com muitas colunas os valores não cabem, e fica só o do pico. O
+ * detalhe completo fica no título e na tabela de quem usa.
  */
 export function Columns({
   cols,
@@ -43,16 +44,18 @@ export function Columns({
   label: string;
 }) {
   const max = Math.max(0, ...cols.map((c) => c.value));
+  const peak = cols.find((c) => c.value === max);
+  const crowded = cols.length > 12;
   return (
-    <div className="columns" role="group" aria-label={label}>
+    <div className={`columns ${crowded ? "columns--crowded" : ""}`} role="group" aria-label={label}>
       {cols.map((c) => (
         <div key={c.key} className="columns__col" title={c.hint} role="img" aria-label={c.hint}>
-          {c.value > 0 && (
+          {c.value > 0 && (!crowded || c === peak) && (
             <span className="columns__value" aria-hidden>
               {c.short}
             </span>
           )}
-          <span className="columns__bar" style={{ height: max ? `${Math.max(c.value > 0 ? 3 : 0, (c.value / max) * 85)}%` : 0 }} />
+          <span className="columns__bar" style={{ height: max ? `${Math.max(c.value > 0 ? 3 : 0, (c.value / max) * 75)}%` : 0 }} />
           <span className="columns__label">{c.label}</span>
         </div>
       ))}

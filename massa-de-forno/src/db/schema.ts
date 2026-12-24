@@ -557,6 +557,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_customer     ON orders(customer_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_order   ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_status  ON order_items(status);
 CREATE INDEX IF NOT EXISTS idx_movements_ingredient ON ingredient_movements(ingredient_id);
+CREATE INDEX IF NOT EXISTS idx_movements_type_date ON ingredient_movements(type, created_at);
 CREATE INDEX IF NOT EXISTS idx_payables_due        ON payables(status, due_date);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_payables_recurring ON payables(recurring_id, reference_month) WHERE recurring_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_batches_fefo        ON ingredient_batches(ingredient_id, remaining, expires_at);

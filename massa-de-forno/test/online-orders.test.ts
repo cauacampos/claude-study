@@ -134,7 +134,7 @@ test("pedido online: mínimo, pausa, cupom inválido/esgotado/vencido e limite p
   assert.ok(actions.includes("pedido_online.config") && actions.includes("cupom.salvar"));
 });
 
-test("pedido online: pago na retirada vira venda com a gorjeta; retenção apaga os dados pessoais", () => {
+test("pedido online: pago na retirada vira venda com a gorjeta; retenção apaga os dados pessoais", async () => {
   const { s, lasanha, db } = setup();
   const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha-de-teste-123" });
   const p = s.online.create({ ...cliente, type: "retirada", items: [{ productId: lasanha.id }], tipCents: 300 });
@@ -147,7 +147,7 @@ test("pedido online: pago na retirada vira venda com a gorjeta; retenção apaga
   assert.equal(s.online.track(p.trackingCode).status, "fechado");
 
   // Gorjeta fica fora do faturamento (é da equipe) e aparece à parte
-  const sales = s.reports.summary().sales;
+  const sales = (await s.reports.summary()).sales;
   assert.equal(sales.revenueCents, 5000);
   assert.equal(sales.tipsCents, 300);
 

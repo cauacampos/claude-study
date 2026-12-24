@@ -59,7 +59,7 @@ type Query = Record<string, string | number | boolean | undefined | null>;
 export async function api<T>(
   path: string,
   /** text: a resposta é texto puro (ex.: pré-conta), não JSON. */
-  opts: { method?: string; body?: unknown; query?: Query; text?: boolean } = {},
+  opts: { method?: string; body?: unknown; query?: Query; text?: boolean; signal?: AbortSignal } = {},
 ): Promise<T> {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(opts.query ?? {})) {
@@ -79,6 +79,7 @@ export async function api<T>(
       headers,
       credentials: "same-origin",
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      signal: opts.signal,
     });
   } catch {
     throw new ApiError("Não foi possível falar com o servidor. A API está rodando?", 0);

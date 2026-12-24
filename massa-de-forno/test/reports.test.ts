@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { deliver, setup } from "./helpers.js";
 import { addDays, localParts, today } from "../src/shared/dates.js";
 import { openDatabase } from "../src/db/connection.js";
+import { ReportsService } from "../src/modules/reports/reports.service.js";
 import { createServices } from "../src/services.js";
 
 /** Cenário: uma mesa (garçom, 2 lasanhas, Pix) e um balcão (caixa, lasanha + refri, crédito). */
@@ -25,29 +26,29 @@ function scenario() {
   return { ...ctx, garcom, caixa };
 }
 
-test("datas no fuso do restaurante: venda às 22h30 de segunda conta na segunda", () => {
+test("datas no fuso do restaurante: venda às 22h30 de segunda conta na segunda", async () => {
   // 01:30 UTC de terça = 22:30 de segunda em São Paulo (UTC-3)
   assert.deepEqual(localParts("2025-06-03T01:30:00.000Z"), { date: "2025-06-02", hour: 22, weekday: 1 });
 
   const { s, db } = scenario();
   db.prepare("UPDATE orders SET closed_at = '2025-06-03T01:30:00.000Z' WHERE type = 'balcao'").run();
-  const segunda = s.reports.salesByTime({ from: "2025-06-02" });
+  const segunda = await s.reports.salesByTime({ from: "2025-06-02" });
   assert.equal(segunda.byHour[22]!.sales, 1);
   assert.equal(segunda.byWeekday[1]!.revenueCents, 5700);
   assert.equal(segunda.byWeekday[1]!.days, 1);
-  assert.equal(s.reports.summary({ from: "2025-06-03" }).sales.byChannel.balcao, undefined);
+  assert.equal((await s.reports.summary({ from: "2025-06-03" })).sales.byChannel.balcao, undefined);
 });
 
-test("resumo com taxas, produtos (curva ABC), CMV real e garçons", () => {
+test("resumo com taxas, produtos (curva ABC), CMV real e garçons", async () => {
   const { s, garcom, caixa } = scenario();
 
-  const summary = s.reports.summary();
+  const summary = await s.reports.summary();
   assert.equal(summary.sales.closedSales, 2);
   assert.equal(summary.sales.revenueCents, 16700);
   assert.equal(summary.sales.feesCents, 200); // 3,5% de R$ 57,00
   assert.equal(summary.sales.netRevenueCents, 16500);
 
-  const { products } = s.reports.products();
+  const { products } = await s.reports.products();
   assert.deepEqual(
     products.map((p) => [p.productName, p.quantity, p.revenueCents, p.abcClass]),
     [
@@ -58,7 +59,7 @@ test("resumo com taxas, produtos (curva ABC), CMV real e garçons", () => {
   assert.equal(products[1]!.cumulativePercent, 100);
 
   // Lasanha: 0,2 kg de massa (R$ 10/kg) + 0,1 kg de queijo (R$ 40/kg) = R$ 6,00; refri R$ 3,00
-  const cmv = s.reports.cmv();
+  const cmv = await s.reports.cmv();
   assert.equal(cmv.cmvCents, 3 * 600 + 300);
   assert.equal(cmv.productRevenueCents, 15700);
   assert.equal(cmv.cmvPercent, 13.38);
@@ -71,7 +72,7 @@ test("resumo com taxas, produtos (curva ABC), CMV real e garçons", () => {
     ],
   );
 
-  const { waiters } = s.reports.waiters();
+  const { waiters } = await s.reports.waiters();
   assert.deepEqual(
     waiters.map((w) => [w.userId, w.sales, w.revenueCents, w.serviceFeeCents]),
     [
@@ -80,13 +81,13 @@ test("resumo com taxas, produtos (curva ABC), CMV real e garçons", () => {
     ],
   );
 
-  const prep = s.reports.prepTimes();
+  const prep = await s.reports.prepTimes();
   // as 2 da mesa e a do balcão (enviada à cozinha ao pagar)
   assert.equal(prep.byProduct.find((p) => p.productName === "Lasanha")!.items, 3);
   assert.ok(prep.bySector.some((x) => x.sector === "cozinha"));
 });
 
-test("perdas, DRE do mês e fluxo de caixa projetado", () => {
+test("perdas, DRE do mês e fluxo de caixa projetado", async () => {
   const { s, massa, queijo } = scenario();
   s.ingredients.addMovement(massa.id, { type: "saida", quantity: 1, reason: "Quebra" });
   s.ingredients.addMovement(queijo.id, { type: "ajuste", quantity: s.ingredients.get(queijo.id).stockQuantity - 0.5 });
@@ -104,7 +105,7 @@ test("perdas, DRE do mês e fluxo de caixa projetado", () => {
   s.payables.create({ description: "Queijos", category: "fornecedor", amountCents: 50000, dueDate: today() });
   s.payables.create({ description: "Gás", category: "gas", amountCents: 20000, dueDate: addDays(today(), -1) });
 
-  const dre = s.reports.dre({ from: today() });
+  const dre = await s.reports.dre({ from: today() });
   assert.equal(dre.grossRevenueCents, 16700);
   assert.equal(dre.paymentFeesCents, 200);
   assert.equal(dre.cmvCents, 2100);
@@ -113,7 +114,7 @@ test("perdas, DRE do mês e fluxo de caixa projetado", () => {
   // compra de fornecedor vira estoque (entra no CMV), não despesa
   assert.deepEqual(dre.expenses, [{ category: "aluguel", amountCents: 100000 }]);
   assert.equal(dre.resultCents, 11400 - 100000);
-  assert.equal(s.reports.dre().period.from, `${today().slice(0, 7)}-01`);
+  assert.equal((await s.reports.dre()).period.from, `${today().slice(0, 7)}-01`);
 
   const flow = s.reports.cashFlow({ days: 31, openingBalanceCents: 200000 });
   assert.equal(flow.days.length, 31);
@@ -126,7 +127,7 @@ test("perdas, DRE do mês e fluxo de caixa projetado", () => {
   assert.deepEqual(flow.lowestBalance, { date: today(), balanceCents: 30000 });
 });
 
-test("todo o período: do primeiro registro até hoje, sem o limite de um ano", () => {
+test("todo o período: do primeiro registro até hoje, sem o limite de um ano", async () => {
   const { s, db } = scenario();
   // O estoque foi cadastrado há 800 dias, a primeira venda (a mesa) foi há 500 e o balcão é de hoje.
   const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -136,26 +137,48 @@ test("todo o período: do primeiro registro até hoje, sem o limite de um ano", 
 
   const first = localParts(ago(800)).date;
   assert.deepEqual(s.reports.range({ all: "true" }), { from: first, to: today() });
-  assert.equal(s.reports.summary().sales.closedSales, 1);
-  const all = s.reports.summary({ all: "true" });
+  assert.equal((await s.reports.summary()).sales.closedSales, 1);
+  const all = await s.reports.summary({ all: "true" });
   assert.equal(all.sales.closedSales, 2);
   assert.equal(all.sales.revenueCents, 16700);
   assert.equal(all.sales.feesCents, 200);
-  assert.equal(s.reports.products({ all: "true" }).products[0]!.quantity, 3);
-  assert.equal(s.reports.waiters({ all: "true" }).waiters.length, 2);
-  assert.equal(s.reports.prepTimes({ all: "true" }).bySector[0]!.items, 4);
+  assert.equal((await s.reports.products({ all: "true" })).products[0]!.quantity, 3);
+  assert.equal((await s.reports.waiters({ all: "true" })).waiters.length, 2);
+  assert.equal((await s.reports.prepTimes({ all: "true" })).bySector[0]!.items, 4);
 
   // A média por dia da semana conta desde a primeira venda, não desde o cadastro do estoque.
-  const days = s.reports.salesByTime({ all: "true" }).byWeekday.reduce((n, d) => n + d.days, 0);
+  const days = (await s.reports.salesByTime({ all: "true" })).byWeekday.reduce((n, d) => n + d.days, 0);
   assert.equal(days, 501);
 
   // As datas à escolha continuam limitadas, e "all" só aceita true.
-  assert.throws(() => s.reports.summary({ from: first, to: today() }), /um ano/);
-  assert.throws(() => s.reports.summary({ all: "sim" as "true" }));
+  await assert.rejects(s.reports.summary({ from: first, to: today() }), /um ano/);
+  await assert.rejects(s.reports.summary({ all: "sim" as "true" }));
 });
 
-test("todo o período num sistema vazio é só o dia de hoje", () => {
+test("todo o período num sistema vazio é só o dia de hoje", async () => {
   const s = createServices(openDatabase(":memory:"));
   assert.deepEqual(s.reports.range({ all: "true" }), { from: today(), to: today() });
-  assert.equal(s.reports.summary({ all: "true" }).sales.closedSales, 0);
+  assert.equal((await s.reports.summary({ all: "true" })).sales.closedSales, 0);
+});
+
+test("relatórios em lotes: mesmo resultado, sem prender a API, e param quando a tela desiste", async () => {
+  const { s, db } = scenario();
+  const deps = { orders: s.orders, bills: s.bills };
+  const [whole, oneByOne] = [new ReportsService(db, deps, 1000), new ReportsService(db, deps, 1)];
+  for (const name of ["summary", "products", "cmv", "salesByTime", "waiters", "prepTimes"] as const) {
+    assert.deepEqual(await oneByOne[name]({ all: "true" }), await whole[name]({ all: "true" }), name);
+  }
+  assert.deepEqual(await oneByOne.dre(), await whole.dre());
+
+  // Entre um lote e outro, quem está na fila (caixa, cozinha) é atendido antes de o relatório acabar.
+  const order: string[] = [];
+  const report = oneByOne.summary({ all: "true" }).then(() => order.push("relatório"));
+  setImmediate(() => order.push("cozinha"));
+  await report;
+  assert.deepEqual(order, ["cozinha", "relatório"]);
+
+  const stop = new AbortController();
+  const abandoned = oneByOne.summary({ all: "true" }, stop.signal);
+  stop.abort();
+  await assert.rejects(abandoned, { name: "AbortError" });
 });

@@ -4,7 +4,7 @@ import { deliver, setup } from "./helpers.js";
 import { addDays, today } from "../src/shared/dates.js";
 
 
-test("mesa continua ocupada com o pedido entregue e só é liberada ao pagar a conta", () => {
+test("mesa continua ocupada com o pedido entregue e só é liberada ao pagar a conta", async () => {
   const { s, mesa1, lasanha, refrigerante } = setup();
 
   // Primeiro pedido abre a conta da mesa
@@ -60,7 +60,7 @@ test("mesa continua ocupada com o pedido entregue e só é liberada ao pagar a c
   assert.ok(receivables.every((r) => r.billId === billId));
   assert.equal(receivables.find((r) => r.paymentMethod === "cartao_credito")!.dueDate, addDays(today(), 30));
 
-  const summary = s.reports.summary();
+  const summary = await s.reports.summary();
   assert.equal(summary.sales.closedSales, 1); // uma conta de mesa = uma venda
   assert.equal(summary.sales.revenueCents, 11770);
   assert.deepEqual(summary.sales.byChannel, { mesa: { sales: 1, revenueCents: 11770 } });

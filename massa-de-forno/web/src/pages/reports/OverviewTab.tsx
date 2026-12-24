@@ -3,7 +3,7 @@ import type { PaymentMethod } from "../../api/types";
 import { money } from "../../lib/format";
 import { methodName } from "../finance/finance";
 import { BarList, Columns, ReportState, Stat } from "./charts";
-import { CHANNEL_LABEL, shortMoney, useReport, type Range } from "./period";
+import { CHANNEL_LABEL, num, shortMoney, type Range, useReport } from "./period";
 import { useEffect, useState } from "react";
 
 interface SummaryReport {
@@ -57,7 +57,7 @@ export function OverviewTab({ range }: { range: Range }) {
         <>
           <div className="finance-summary">
             <Stat label="Faturamento" value={money(s.revenueCents)} hint={`líquido ${money(s.netRevenueCents)} (taxas ${money(s.feesCents)})${s.tipsCents ? ` · gorjetas à parte ${money(s.tipsCents)}` : ""}`} />
-            <Stat label="Vendas" value={String(s.closedSales)} hint={s.canceledOrders ? `${s.canceledOrders} pedidos cancelados` : "nenhum cancelado"} />
+            <Stat label="Vendas" value={num(s.closedSales)} hint={s.canceledOrders ? `${num(s.canceledOrders)} pedidos cancelados` : "nenhum cancelado"} />
             <Stat label="Ticket médio" value={money(s.averageTicketCents)} hint="por conta de mesa ou pedido" />
             <Stat
               label="Contas vencidas"
@@ -78,7 +78,7 @@ export function OverviewTab({ range }: { range: Range }) {
                     label: CHANNEL_LABEL[ch] ?? ch,
                     value: v.revenueCents,
                     display: money(v.revenueCents),
-                    hint: `${v.sales} ${v.sales === 1 ? "venda" : "vendas"}`,
+                    hint: `${num(v.sales)} ${v.sales === 1 ? "venda" : "vendas"}`,
                   }))}
                 empty="Nenhuma venda no período."
               />
@@ -114,7 +114,7 @@ export function OverviewTab({ range }: { range: Range }) {
                   label: `${h.hour}h`,
                   value: h.revenueCents,
                   short: shortMoney(h.revenueCents),
-                  hint: `${h.hour}h: ${h.sales} ${h.sales === 1 ? "venda" : "vendas"}, ${money(h.revenueCents)}`,
+                  hint: `${h.hour}h: ${num(h.sales)} ${h.sales === 1 ? "venda" : "vendas"}, ${money(h.revenueCents)}`,
                 }))}
               />
             )}
@@ -127,7 +127,7 @@ export function OverviewTab({ range }: { range: Range }) {
                       <tr key={h.hour}>
                         <td>{h.hour}h</td>
                         <td className="num">
-                          {h.sales} {h.sales === 1 ? "venda" : "vendas"}
+                          {num(h.sales)} {h.sales === 1 ? "venda" : "vendas"}
                         </td>
                         <td className="num">{money(h.revenueCents)}</td>
                       </tr>
@@ -140,7 +140,7 @@ export function OverviewTab({ range }: { range: Range }) {
               <p className="muted small">
                 Pico: {(() => {
                   const top = [...active].sort((a, b) => b.revenueCents - a.revenueCents)[0]!;
-                  return `${top.hour}h (${money(top.revenueCents)}, ${top.sales} ${top.sales === 1 ? "venda" : "vendas"})`;
+                  return `${top.hour}h (${money(top.revenueCents)}, ${num(top.sales)} ${top.sales === 1 ? "venda" : "vendas"})`;
                 })()}
               </p>
             )}
@@ -153,7 +153,7 @@ export function OverviewTab({ range }: { range: Range }) {
                 label: d.name.charAt(0).toUpperCase() + d.name.slice(1),
                 value: d.averageRevenuePerDayCents,
                 display: money(d.averageRevenuePerDayCents),
-                hint: `${d.sales} vendas em ${d.days} ${d.days === 1 ? "dia" : "dias"} (total ${money(d.revenueCents)})`,
+                hint: `${num(d.sales)} vendas em ${num(d.days)} ${d.days === 1 ? "dia" : "dias"} (total ${money(d.revenueCents)})`,
               }))}
               empty="Nenhuma venda no período."
             />

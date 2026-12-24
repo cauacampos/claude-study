@@ -1,7 +1,7 @@
 import { money, ROLE_LABEL } from "../../lib/format";
 import { sectorLabel } from "../kitchen/tickets";
 import { BarList, ReportState } from "./charts";
-import { minutes, useReport, type Range } from "./period";
+import { num, minutes, type Range, useReport } from "./period";
 
 interface Waiters {
   waiters: { userId: number | null; name: string; role: string | null; sales: number; revenueCents: number; averageTicketCents: number; serviceFeeCents: number; itemsSold: number }[];
@@ -55,11 +55,11 @@ export function TeamTab({ range }: { range: Range }) {
                         {w.name}
                         {w.role && <small className="muted"> · {ROLE_LABEL[w.role] ?? w.role}</small>}
                       </td>
-                      <td className="num">{w.sales}</td>
+                      <td className="num">{num(w.sales)}</td>
                       <td className="num">{money(w.revenueCents)}</td>
                       <td className="num">{money(w.averageTicketCents)}</td>
                       <td className="num">{money(w.serviceFeeCents)}</td>
-                      <td className="num">{w.itemsSold}</td>
+                      <td className="num">{num(w.itemsSold)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -94,7 +94,7 @@ export function TeamTab({ range }: { range: Range }) {
                     {prep.data.bySector.map((s) => (
                       <tr key={s.sector}>
                         <td>{sectorLabel(s.sector)}</td>
-                        <td className="num">{s.items}</td>
+                        <td className="num">{num(s.items)}</td>
                         <td className="num">{minutes(s.avgQueueMinutes)}</td>
                         <td className="num">{minutes(s.avgPrepMinutes)}</td>
                         <td className="num">
@@ -120,7 +120,7 @@ export function TeamTab({ range }: { range: Range }) {
                   label: p.productName,
                   value: p.avgTotalMinutes,
                   display: minutes(p.avgTotalMinutes),
-                  hint: `${p.items} itens · pior ${minutes(p.maxTotalMinutes)}`,
+                  hint: `${num(p.items)} itens · pior ${minutes(p.maxTotalMinutes)}`,
                 }))}
               empty="Nenhum item com tempo registrado."
             />
