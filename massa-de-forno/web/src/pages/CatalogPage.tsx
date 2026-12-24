@@ -12,7 +12,7 @@ import { money } from "../lib/format";
 import { addLine, lineKey, lineTotal, quantityOf, setQuantity, type Choice } from "./pos/cart";
 import { ComboModal } from "./pos/ComboModal";
 import { Stepper } from "./pos/Stepper";
-import { MAX_PER_LINE, MAX_UNITS, forgetDevice, myOrders, pruneMyOrders, useOnlineCart } from "./online/online";
+import { MAX_PER_LINE, MAX_UNITS, forgetDevice, myOrders, pruneMyOrders, savedContact, useOnlineCart } from "./online/online";
 import { STATUS_LABEL } from "./online/TrackOrderPage";
 
 /**
@@ -29,6 +29,8 @@ export function CatalogPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const { cart, setCart, byId } = useOnlineCart(items);
   const [recent, setRecent] = useState<OnlineOrder[]>([]);
+  // Há algo deste cliente guardado no aparelho (dados lembrados ou links de pedidos)?
+  const [stored, setStored] = useState(() => !!savedContact() || myOrders().length > 0);
 
   const load = useCallback(() => {
     setError(null);
@@ -104,21 +106,26 @@ export function CatalogPage() {
             <span>{notice}</span>
           </p>
         )}
-        {recent.length > 0 && (
+        {(recent.length > 0 || stored) && (
           <section className="card my-orders" aria-label="Seus pedidos">
             <div className="my-orders__head">
-              <h2>Seus pedidos</h2>
+              <h2>{recent.length > 0 ? "Seus pedidos" : "Seus dados neste aparelho"}</h2>
               <button
                 type="button"
                 className="btn btn--small btn--ghost"
                 onClick={() => {
                   forgetDevice();
+                  setCart(() => []);
                   setRecent([]);
+                  setStored(false);
                 }}
               >
                 Esquecer neste aparelho
               </button>
             </div>
+            {recent.length === 0 && (
+              <p className="muted small">Seus dados de contato ou links de pedidos anteriores estão guardados neste aparelho.</p>
+            )}
             <ul>
               {recent.map((o) => (
                 <li key={o.id}>

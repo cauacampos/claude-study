@@ -589,7 +589,7 @@ export class OrdersService {
           d.discountCents ?? o.totals.discountCents,
           d.notes === undefined ? o.notes : d.notes,
           nowIso(),
-          d.discountCents !== undefined ? 1 : 0, // desconto à mão substitui o cupom
+          d.discountCents !== undefined && d.discountCents !== o.totals.discountCents ? 1 : 0, // desconto à mão substitui o cupom
           id,
         );
       this.recordDiscount(id, o.totals.discountCents, d.discountCents, viewer?.id ?? null);
@@ -609,6 +609,7 @@ export class OrdersService {
     return transaction(this.db, () => {
       this.assertActive(orderId);
       this.insertItem(orderId, item);
+      this.reapplyCoupon(orderId);
       this.recalcStatus(orderId);
       return this.get(orderId);
     });
@@ -625,6 +626,7 @@ export class OrdersService {
       }
       this.deps.loyalty.releaseByItem(itemId); // se era um prêmio de fidelidade, ele volta
       this.db.prepare("DELETE FROM order_items WHERE id = ? OR parent_item_id = ?").run(itemId, itemId);
+      this.reapplyCoupon(orderId);
       this.recalcStatus(orderId);
       return this.get(orderId);
     });
@@ -732,6 +734,7 @@ export class OrdersService {
       this.deps.loyalty.releaseByItem(itemId);
       // O motivo fica no item (cancel_reason); a trilha guarda quem, quando e qual item.
       this.deps.audit.record({ userId: actorId, action: "item.cancelar", entity: "pedido", entityId: orderId, details: { itemId, previousStatus: item.status } });
+      this.reapplyCoupon(orderId, actorId);
       this.recalcStatus(orderId);
       return this.get(orderId);
     });
@@ -758,7 +761,7 @@ export class OrdersService {
       if (!o.items.some((i) => i.status !== "cancelado")) {
         throw new AppError("Pedido sem itens não pode ser fechado; cancele-o");
       }
-      if (d.discountCents !== undefined) {
+      if (d.discountCents !== undefined && d.discountCents !== o.totals.discountCents) {
         // Desconto à mão substitui o cupom (se havia).
         this.db.prepare("UPDATE orders SET discount_cents = ?, coupon_id = NULL WHERE id = ?").run(d.discountCents, orderId);
         this.recordDiscount(orderId, o.totals.discountCents, d.discountCents, actorId);
@@ -821,6 +824,7 @@ export class OrdersService {
       });
       this.db.prepare("UPDATE order_items SET unit_price_cents = 0 WHERE id = ?").run(itemId);
       this.deps.loyalty.markRedeemed(rewardId, orderId, itemId);
+      this.reapplyCoupon(orderId);
       this.recalcStatus(orderId);
       return this.get(orderId);
     });
@@ -1205,33 +1209,32 @@ export class OrdersService {
    * cancelados, o pedido também é cancelado.
    */
   /**
-   * Pedido do site com cupom: o desconto acompanha os itens (a equipe tirou ou pôs item).
-   * Abaixo do mínimo do cupom, o cupom sai do pedido. Desconto dado pela gestão à mão tira o
-   * cupom do pedido (ver `update`/`close`), então não é sobrescrito aqui.
+   * Pedido do site com cupom: quando a equipe põe ou tira itens, o desconto acompanha os itens,
+   * com as condições do cupom de quando o cliente pediu (guardadas no pedido). Abaixo do mínimo
+   * o desconto fica 0, mas o cupom continua no pedido e volta a valer se o subtotal subir.
+   * Desconto dado pela gestão à mão tira o cupom do pedido (ver `update`/`close`).
    */
-  private reapplyCoupon(orderId: number): void {
-    const c = this.db
+  private reapplyCoupon(orderId: number, actorId: number | null = null): void {
+    const o = this.db
       .prepare(
-        `SELECT c.kind, c.value, c.min_order_cents FROM orders o JOIN coupons c ON c.id = o.coupon_id
-         WHERE o.id = ? AND o.status NOT IN ('fechado','cancelado')`,
+        `SELECT discount_cents, coupon_kind, coupon_value, coupon_min_cents FROM orders
+         WHERE id = ? AND coupon_id IS NOT NULL AND coupon_kind IS NOT NULL AND status NOT IN ('fechado','cancelado')`,
       )
       .get(orderId) as Row | undefined;
-    if (!c) return;
+    if (!o) return;
     const { subtotal } = this.db
       .prepare(
         `SELECT COALESCE(SUM(quantity * unit_price_cents), 0) AS subtotal FROM order_items
          WHERE order_id = ? AND parent_item_id IS NULL AND status != 'cancelado'`,
       )
       .get(orderId) as { subtotal: number };
-    if (subtotal < c.min_order_cents) {
-      this.db.prepare("UPDATE orders SET coupon_id = NULL, discount_cents = 0 WHERE id = ?").run(orderId);
-    } else {
-      this.db.prepare("UPDATE orders SET discount_cents = ? WHERE id = ?").run(couponDiscountCents(c.kind, c.value, subtotal), orderId);
-    }
+    const next = subtotal < (o.coupon_min_cents ?? 0) ? 0 : couponDiscountCents(o.coupon_kind, o.coupon_value, subtotal);
+    if (next === o.discount_cents) return;
+    this.db.prepare("UPDATE orders SET discount_cents = ? WHERE id = ?").run(next, orderId);
+    this.recordDiscount(orderId, o.discount_cents, next, actorId);
   }
 
   private recalcStatus(orderId: number): void {
-    this.reapplyCoupon(orderId);
     const parents = this.db
       .prepare("SELECT DISTINCT parent_item_id AS id FROM order_items WHERE order_id = ? AND parent_item_id IS NOT NULL")
       .all(orderId) as Row[];

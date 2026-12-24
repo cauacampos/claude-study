@@ -162,6 +162,11 @@ test("pedido online: pago na retirada vira venda com a gorjeta; retenção apaga
   const item = s.orders.get(falso.id).items[0]!;
   s.orders.cancelItem(falso.id, item.id, { reason: "Bia ligou e desistiu" });
 
+  // Pago no fiado (só com o nome): enquanto deve, o nome fica
+  const fiado = s.online.create({ ...cliente, customerName: "Caio Fiado", customerPhone: "11 94444-0000", type: "retirada", items: [{ productId: lasanha.id }] });
+  s.orders.send(fiado.id);
+  s.orders.close(fiado.id, { payments: [{ method: "fiado", amountCents: 5000 }] });
+
   // 91 dias depois: nome, telefone, endereço, código, observações e motivos somem; a venda fica
   s.privacy.runRetention(dono, { force: true }, Date.now() + 91 * 86_400_000);
   const row = db.prepare("SELECT customer_name, customer_phone, tracking_code, status FROM orders WHERE id = ?").get(p.id) as Record<string, unknown>;
@@ -173,6 +178,10 @@ test("pedido online: pago na retirada vira venda com a gorjeta; retenção apaga
   assert.deepEqual({ ...f }, { customer_name: null, customer_phone: null });
   const fi = db.prepare("SELECT notes, cancel_reason FROM order_items WHERE order_id = ?").get(falso.id) as Record<string, unknown>;
   assert.deepEqual({ ...fi }, { notes: null, cancel_reason: "(removido)" });
+  const devendo = db.prepare("SELECT customer_name FROM orders WHERE id = ?").get(fiado.id) as { customer_name: string | null };
+  assert.equal(devendo.customer_name, "Caio Fiado", "fiado em aberto: o nome de quem deve fica");
+  const recFiado = db.prepare("SELECT customer_name FROM receivables WHERE order_id = ?").get(fiado.id) as { customer_name: string | null };
+  assert.equal(recFiado.customer_name, "Caio Fiado");
   // Rodar de novo não limpa nada de novo
   const again = s.privacy.runRetention(dono, { force: true }, Date.now() + 92 * 86_400_000);
   assert.equal(again.onlineOrdersCleared, 0);
@@ -195,10 +204,19 @@ test("pedido online: desconto do cupom acompanha os itens e não come a gorjeta"
   assert.equal(a.discountCents, 2000);
   s.orders.send(a.id);
   const lasanhaItem = s.orders.get(a.id).items.find((i) => i.productId === lasanha.id)!;
+  // Mudar o cupom depois não mexe no pedido já feito
+  s.online.saveCoupon(s.online.listCoupons().find((c) => c.code === "FIXO20")!.id, { code: "FIXO20", kind: "fixed", value: 500, minOrderCents: 5000 }, dono);
   const semLasanha = s.orders.cancelItem(a.id, lasanhaItem.id, { reason: "Acabou" });
   assert.equal(semLasanha.totals.discountCents, 0);
-  assert.equal(semLasanha.online?.couponCode, null);
+  assert.equal(semLasanha.online?.couponCode, "FIXO20", "o cupom continua no pedido");
   assert.equal(semLasanha.totals.totalCents, 700 + 1500);
+  // Troca por outro prato: volta acima do mínimo e o desconto prometido (R$ 20) volta
+  const trocado = s.orders.addItem(a.id, { productId: lasanha.id });
+  assert.equal(trocado.totals.discountCents, 2000);
+  // Aceitar/avançar não recalcula nada
+  assert.equal(s.orders.send(a.id).order.totals.discountCents, 2000);
+  const trilha = s.audit.list({}).items.filter((e) => e.action === "desconto.pedido" && e.entityId === a.id);
+  assert.equal(trilha.length, 2, "cada mudança automática do desconto fica na trilha");
 
   // Percentual: pôr item aumenta o desconto
   const b = s.online.create({ ...cliente, customerPhone: "11 96666-0000", type: "retirada", items: [{ productId: lasanha.id }], couponCode: "DEZ" });

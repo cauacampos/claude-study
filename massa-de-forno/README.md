@@ -112,7 +112,8 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   baixo **Finalizar pedido · R$ ...** leva à finalização; o carrinho fica salvo no aparelho. Com
   o site pausado, aparece um aviso e o cardápio volta a ser só para ver. **Seus pedidos** mostra
   os pedidos feitos deste aparelho nos últimos 2 dias, com a situação, e **Esquecer neste
-  aparelho** (apaga os links dos pedidos e os dados lembrados). No topo, **Área da equipe** leva ao
+  aparelho** (apaga os links dos pedidos, os dados lembrados e o carrinho; aparece sempre que
+  houver algo guardado, mesmo sem pedido em andamento). No topo, **Área da equipe** leva ao
   login (já logado: **Ir para o painel**); o login tem o link **Ver o cardápio** de volta. Um
   endereço que não existe cai no cardápio.
 - **Finalizar pedido** (`/pedido`, público, sem conta): no estilo "falta só um passo", em
@@ -627,15 +628,19 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   - **cupom**: código sem diferenciar maiúsculas; inválido, desativado, vencido (`validUntil`
     é o último dia) ou esgotado (`maxUses`, contam os pedidos não cancelados) → "Cupom inválido ou
     expirado"; abaixo do mínimo do cupom avisa o valor (e conta como tentativa errada no limite). O desconto é % dos itens (arredondado) ou
-    valor fixo (até o valor dos itens) e vai para o `discount_cents` do pedido. Se a equipe
-    põe ou tira itens depois, o desconto é **recalculado** sobre os itens atuais; se ficar
-    abaixo do mínimo do cupom, o cupom sai do pedido. Desconto dado à mão pela gestão
-    (editar o pedido ou no fechamento) **substitui** o cupom;
+    valor fixo (até o valor dos itens) e vai para o `discount_cents` do pedido. As condições
+    do cupom (tipo, valor, mínimo) ficam guardadas no pedido: mudar o cupom depois não mexe em
+    pedido já feito. Se a equipe põe ou tira itens, o desconto é **recalculado** sobre os itens
+    atuais com essas condições (fica na trilha `desconto.pedido`); abaixo do mínimo o desconto
+    fica 0, mas o cupom continua no pedido e volta a valer se o subtotal subir. Desconto dado à
+    mão pela gestão (editar o pedido ou no fechamento, com valor diferente) **substitui** o cupom;
   - **gorjeta** opcional (até R$ 200) em `tip_cents`: entra no total do pedido (e no que se
     paga, aparece no caixa), mas **não é faturamento**: os relatórios (faturamento, ticket,
     DRE, por canal/horário) usam o total sem gorjeta e mostram `tipsCents` à parte (a
     repassar à equipe; como lançar, confirmar com o contador); também não conta para a
-    compra mínima da fidelidade. O desconto não pode passar de itens + taxas (a gorjeta não
+    compra mínima da fidelidade. "Por forma de pagamento" e as taxas das formas incluem a
+    gorjeta (é o que entrou: formas = faturamento + gorjetas; a taxa do cartão sobre a gorjeta
+    hoje fica com a casa). O desconto não pode passar de itens + taxas (a gorjeta não
     "cobre" desconto);
   - a resposta traz um **código de acompanhamento** secreto (`tracking_code`, 24 caracteres
     aleatórios); `GET /public/online/orders/<código>` mostra só situação, itens e valores;
@@ -1099,7 +1104,8 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
     (`ONLINE_ORDER_RETENTION_DAYS`), ou criados há mais de 90 dias e nunca terminados, perdem
     nome, telefone, endereço, observações (do pedido e dos itens), motivos de cancelamento
     (viram "(removido)"), troco, o código de acompanhamento e o nome copiado para a conta a
-    receber (o pedido, os valores e a venda ficam);
+    receber (o pedido, os valores e a venda ficam); pedido com **fiado em aberto** fica de fora
+    até ser pago (o nome é de quem deve);
   - **trava** (a referência são as rodadas registradas desde a última **forçada**, que reinicia
     a referência; assim um relógio adiantado uma vez não trava para sempre):
     - `relogio`: há rodada registrada com hora **depois de agora** (o relógio voltou);

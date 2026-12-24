@@ -336,13 +336,26 @@ export class OnlineOrdersService {
         throw new AppError(`O troco precisa ser para um valor a partir de ${brl(q.totalCents)}`);
       }
       const trackingCode = randomBytes(18).toString("base64url");
-      const couponId = q.coupon ? (this.db.prepare("SELECT id FROM coupons WHERE code = ?").get(q.coupon.code) as Row).id : null;
+      const c = q.coupon
+        ? (this.db.prepare("SELECT id, kind, value, min_order_cents FROM coupons WHERE code = ?").get(q.coupon.code) as Row)
+        : null;
       this.db
         .prepare(
-          `UPDATE orders SET discount_cents = ?, coupon_id = ?, tip_cents = ?, payment_preference = ?, change_for_cents = ?,
-             tracking_code = ? WHERE id = ?`,
+          `UPDATE orders SET discount_cents = ?, coupon_id = ?, coupon_kind = ?, coupon_value = ?, coupon_min_cents = ?,
+             tip_cents = ?, payment_preference = ?, change_for_cents = ?, tracking_code = ? WHERE id = ?`,
         )
-        .run(q.discountCents, couponId, q.tipCents, d.paymentPreference, d.changeForCents ?? null, trackingCode, order.id);
+        .run(
+          q.discountCents,
+          c?.id ?? null,
+          c?.kind ?? null,
+          c?.value ?? null,
+          c?.min_order_cents ?? null,
+          q.tipCents,
+          d.paymentPreference,
+          d.changeForCents ?? null,
+          trackingCode,
+          order.id,
+        );
       return { ...toOnlineView(this.deps.orders.get(order.id)), trackingCode };
     });
   }

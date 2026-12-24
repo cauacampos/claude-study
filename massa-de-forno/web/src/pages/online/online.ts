@@ -5,6 +5,8 @@ import { addLine, type CartLine, type Choice } from "../pos/cart";
 /** Limites do pedido do cliente (os mesmos da API). */
 export const MAX_PER_LINE = 20;
 export const MAX_UNITS = 30;
+/** Observação por item (a mesma da API e da janela do combo). */
+export const MAX_NOTES = 140;
 
 export const PAYMENT_LABEL: Record<PaymentPreference, string> = {
   pix: "Pix",
@@ -79,7 +81,7 @@ export function useOnlineCart(items: PublicMenuItem[] | null) {
       const quantity = Math.min(l.quantity, MAX_PER_LINE, MAX_UNITS - units);
       if (quantity < 1) break;
       units += quantity;
-      next = addLine(next, p, quantity, p.kind === "combo" ? choices : [], String(l.notes ?? "").slice(0, 100));
+      next = addLine(next, p, quantity, p.kind === "combo" ? choices : [], String(l.notes ?? "").slice(0, MAX_NOTES));
     }
     setCartState(next);
     setLoaded(true);
@@ -158,11 +160,12 @@ export function saveContact(c: Contact | null) {
   }
 }
 
-/** "Esquecer neste aparelho": tira os links dos pedidos e os dados de contato lembrados. */
+/** "Esquecer neste aparelho": tira os links dos pedidos, os dados lembrados e o carrinho. */
 export function forgetDevice() {
   try {
     localStorage.removeItem(ORDERS_KEY);
     localStorage.removeItem(CONTACT_KEY);
+    localStorage.removeItem(CART_KEY);
   } catch {
     /* sem armazenamento */
   }

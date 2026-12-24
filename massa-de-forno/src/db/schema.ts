@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -310,6 +310,10 @@ CREATE TABLE IF NOT EXISTS orders (
   -- entrega/retirada, troco e o código secreto para ele acompanhar o pedido sem conta.
   tip_cents            INTEGER NOT NULL DEFAULT 0 CHECK (tip_cents >= 0),
   coupon_id            INTEGER REFERENCES coupons(id),
+  -- Condições do cupom quando o cliente pediu (mudar o cupom depois não mexe neste pedido).
+  coupon_kind          TEXT CHECK (coupon_kind IN ('percent','fixed')),
+  coupon_value         INTEGER,
+  coupon_min_cents     INTEGER,
   payment_preference   TEXT CHECK (payment_preference IN ('pix','dinheiro','cartao')),
   change_for_cents     INTEGER CHECK (change_for_cents > 0),
   tracking_code        TEXT UNIQUE,

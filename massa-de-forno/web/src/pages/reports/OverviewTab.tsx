@@ -92,6 +92,9 @@ export function OverviewTab({ range }: { range: Range }) {
                   .map(([code, cents]) => ({ key: code, label: methodName(methods, code), value: cents, display: money(cents) }))}
                 empty="Nenhum pagamento no período."
               />
+              {s.tipsCents > 0 && (
+                <p className="muted small">Inclui {money(s.tipsCents)} de gorjetas (o que entrou no caixa = faturamento + gorjetas).</p>
+              )}
             </section>
           </div>
         </>

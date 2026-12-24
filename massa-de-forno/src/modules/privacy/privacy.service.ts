@@ -153,7 +153,8 @@ export class PrivacyService {
    * Pedidos do site (delivery/retirada) terminados antes de `cutoff` (ou criados antes dele e
    * nunca terminados: pedido falso nunca recusado, entregue e nunca pago): tira nome, telefone,
    * endereço, observações e motivos de cancelamento (do pedido e dos itens, texto livre), troco
-   * e o código de acompanhamento, e o nome que foi copiado para a conta a receber. Pedido, valores e venda ficam. Devolve quantos
+   * e o código de acompanhamento, e o nome que foi copiado para a conta a receber. Pedido com
+   * fiado em aberto fica de fora até ser pago (senão a dívida fica sem dono). Pedido, valores e venda ficam. Devolve quantos
    * pedidos foram limpos. Roda dentro da transação de quem chama.
    */
   private clearOnlineOrders(cutoff: string): number {
@@ -163,6 +164,9 @@ export class PrivacyService {
           `SELECT id FROM orders
            WHERE source = 'cliente' AND type != 'mesa'
              AND ((status IN ('fechado','cancelado') AND COALESCE(closed_at, updated_at) < ?) OR created_at < ?)
+             -- Fiado (forma que exige cliente) ainda em aberto: o nome é de quem deve; fica até pagar.
+             AND NOT EXISTS (SELECT 1 FROM receivables r JOIN payment_methods m ON m.code = r.payment_method
+                             WHERE r.order_id = orders.id AND r.status = 'pendente' AND m.requires_customer = 1)
              AND (customer_name IS NOT NULL OR customer_phone IS NOT NULL OR delivery_address IS NOT NULL
                   OR tracking_code IS NOT NULL OR notes IS NOT NULL OR COALESCE(cancel_reason, '(removido)') != '(removido)'
                   OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = orders.id
