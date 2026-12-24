@@ -1038,3 +1038,43 @@ test("última compra conta a conta de mesa paga com pedido do cliente; export tr
     { id: tabId, billId: first.billId!, paidCents: 5500 },
   ]);
 });
+
+test("retenção não anonimiza quem está na mesa só pela comanda ou por conta juntada a outra", () => {
+  const { s, db, lasanha, mesa1, mesa2 } = setup();
+  const mesa3 = s.tables.create({ number: 3, seats: 2 });
+  const old = (name: string) => {
+    const c = s.customers.create({ name });
+    db.prepare("UPDATE customers SET created_at = ? WHERE id = ?").run(new Date(Date.now() - 800 * DAY).toISOString(), c.id);
+    return c.id;
+  };
+  const [ana, beto, caio] = [old("Ana Comanda"), old("Beto Juntado"), old("Caio Parado")];
+  const order = (tableId: number) => s.orders.create({ type: "mesa", tableId, items: [{ productId: lasanha.id }] });
+  // Ana só na comanda; Beto no nome da conta da mesa 1, juntada à da mesa 2 e depois à da mesa 3.
+  const [first, second, third] = [order(mesa1.id), order(mesa2.id), order(mesa3.id)];
+  s.bills.addTab(third.billId!, { label: "Ana", customerId: ana });
+  s.bills.update(first.billId!, { customerId: beto });
+  s.bills.joinTable(second.billId!, { tableId: mesa1.id });
+  s.bills.joinTable(third.billId!, { tableId: mesa2.id });
+  assert.equal(s.bills.get(first.billId!).status, "unida");
+
+  // Conta final aberta: nem a retenção nem o pedido do cliente anonimizam.
+  const cutoff = new Date(Date.now() - 365 * DAY).toISOString();
+  for (const id of [ana, beto]) assert.match(s.customers.anonymizeBlocker(id)!, /em andamento/);
+  s.privacy.runRetention(null);
+  assert.deepEqual([ana, beto, caio].map((id) => !!s.customers.get(id).anonymizedAt), [false, false, true]);
+
+  // Paga: a conta de hoje é a última compra dos dois.
+  for (const o of [first, second, third]) deliver(s, o.id);
+  const { totals } = s.bills.get(third.billId!);
+  s.bills.close(third.billId!, { payments: [{ method: "pix", amountCents: totals.totalCents }] });
+  for (const id of [ana, beto]) assert.equal(s.customers.anonymizeBlocker(id), null);
+  assert.deepEqual(s.customers.retentionCandidates(cutoff), []);
+  // Um ano depois sem voltar, os dois saem.
+  assert.deepEqual(s.customers.retentionCandidates(new Date(Date.now() + DAY).toISOString()), [ana, beto]);
+
+  // Cadastro de hoje ligado a uma conta antiga: não sai, por mais velha que seja a conta.
+  const duda = s.customers.create({ name: "Duda Nova" }).id;
+  db.prepare("INSERT INTO bill_tabs (bill_id, label, customer_id, created_at) VALUES (?, 'Duda', ?, '')").run(third.billId!, duda);
+  db.prepare("UPDATE table_bills SET closed_at = ? WHERE id = ?").run(new Date(Date.now() - 500 * DAY).toISOString(), third.billId!);
+  assert.deepEqual(s.customers.retentionCandidates(cutoff), [ana, beto]);
+});

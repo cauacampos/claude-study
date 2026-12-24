@@ -1123,11 +1123,12 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   restaurante; `pageSize` até 200 (padrão 50). Devolve `{ items, total, page, pageSize }`.
 - **Retenção** (`PrivacyService.runRetention`):
   - clientes cuja última venda paga ligada a eles (pedido de balcão/delivery fechado, conta de
-    mesa paga dele ou com pedido dele, ou pagamento ligado a ele) — ou, se nunca compraram, o
-    cadastro — tem mais de **365 dias** (`CUSTOMER_RETENTION_DAYS`) são anonimizados com a mesma
+    mesa paga dele ou com comanda ou pedido dele, ou pagamento ligado a ele; conta juntada a
+    outra vale pela conta final) — ou, se nunca compraram, o cadastro — tem mais de **365 dias**
+    (`CUSTOMER_RETENTION_DAYS`) são anonimizados com a mesma
     função do pedido do titular (motivo `retencao`); quem tem conta pendente em forma que exige
-    cliente (fiado) ou pedido em andamento é pulado; erro num cliente conta em `failed` e a
-    rodada segue com os outros;
+    cliente (fiado), ou pedido, comanda ou conta de mesa em andamento, é pulado; cadastro com
+    menos de 365 dias nunca entra; erro num cliente conta em `failed` e a rodada segue com os outros;
   - a trilha de auditoria guarda **5 anos** (`AUDIT_RETENTION_DAYS` = 1825 dias; prazo a
     **confirmar com o contador**); o que passa disso sai;
   - sessões de login vencidas também saem;

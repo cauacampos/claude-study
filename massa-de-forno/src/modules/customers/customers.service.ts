@@ -697,7 +697,9 @@ export class CustomersService {
 
   /**
    * Motivo para não anonimizar agora (ou null): conta pendente em forma que exige cliente
-   * identificado (`requires_customer`, ex.: fiado), pedido ou conta de mesa em andamento.
+   * identificado (`requires_customer`, ex.: fiado), pedido ou conta de mesa em andamento. A conta
+   * de mesa é dele se está no nome dele ou se tem comanda ou pedido dele; se foi juntada a outra,
+   * vale a conta final.
    */
   anonymizeBlocker(id: number): string | null {
     if (this.history(id).openTabCents > 0) {
@@ -705,10 +707,17 @@ export class CustomersService {
     }
     const active = this.db
       .prepare(
-        `SELECT 1 FROM orders WHERE customer_id = ? AND status NOT IN ('fechado','cancelado')
-         UNION ALL SELECT 1 FROM table_bills WHERE customer_id = ? AND status = 'aberta' LIMIT 1`,
+        `WITH RECURSIVE bill(id) AS (
+           SELECT id FROM table_bills WHERE customer_id = ?1
+           UNION SELECT bill_id FROM bill_tabs WHERE customer_id = ?1
+           UNION SELECT bill_id FROM orders WHERE customer_id = ?1 AND bill_id IS NOT NULL
+           UNION SELECT b.merged_into_bill_id FROM bill JOIN table_bills b ON b.id = bill.id
+             WHERE +b.status = 'unida' AND b.merged_into_bill_id IS NOT NULL
+         )
+         SELECT 1 FROM orders WHERE customer_id = ?1 AND status NOT IN ('fechado','cancelado')
+         UNION ALL SELECT 1 FROM bill JOIN table_bills b ON b.id = bill.id WHERE +b.status = 'aberta' LIMIT 1`,
       )
-      .get(id, id);
+      .get(id);
     return active ? "Cliente tem pedido ou conta de mesa em andamento: feche-os antes de anonimizar" : null;
   }
 
@@ -719,8 +728,9 @@ export class CustomersService {
 
   /**
    * Retenção: clientes ainda não anonimizados cuja última venda paga ligada a eles (pedido de
-   * balcão/delivery fechado, conta de mesa paga dele ou com pedido dele, ou pagamento ligado a
-   * ele) — ou o cadastro, se nunca compraram — é anterior a `cutoffIso`. A última venda de todos
+   * balcão/delivery fechado, conta de mesa paga dele ou com comanda ou pedido dele, ou pagamento
+   * ligado a ele) — ou o cadastro, se nunca compraram — é anterior a `cutoffIso`. Cadastro mais
+   * novo que o corte nunca entra. Conta juntada a outra vale pela conta final. A última venda de todos
    * sai numa passada só: procurar cliente por cliente prendia a API por minutos com o histórico
    * grande (a retenção roda ao subir e a cada 24 h).
    */
@@ -728,16 +738,27 @@ export class CustomersService {
     return (
       this.db
         .prepare(
-          `SELECT c.id FROM customers c
+          `WITH RECURSIVE merged(id, into_id) AS (
+             SELECT id, merged_into_bill_id FROM table_bills WHERE status = 'unida' AND merged_into_bill_id IS NOT NULL
+             UNION SELECT m.id, b.merged_into_bill_id FROM merged m JOIN table_bills b ON b.id = m.into_id
+               WHERE +b.status = 'unida' AND b.merged_into_bill_id IS NOT NULL
+           ),
+           link(customer_id, bill_id) AS (
+             SELECT customer_id, id FROM table_bills WHERE customer_id IS NOT NULL
+             UNION ALL SELECT customer_id, bill_id FROM bill_tabs WHERE customer_id IS NOT NULL
+             UNION ALL SELECT customer_id, bill_id FROM orders WHERE customer_id IS NOT NULL AND bill_id IS NOT NULL
+           )
+           SELECT c.id FROM customers c
            LEFT JOIN (
              SELECT customer_id, MAX(at) AS last FROM (
                SELECT customer_id, closed_at AS at FROM orders WHERE status = 'fechado' AND type != 'mesa'
-               UNION ALL SELECT customer_id, closed_at FROM table_bills WHERE status = 'paga'
-               UNION ALL SELECT o.customer_id, b.closed_at FROM orders o JOIN table_bills b ON b.id = o.bill_id WHERE +b.status = 'paga'
+               UNION ALL SELECT l.customer_id, b.closed_at FROM link l JOIN table_bills b ON b.id = l.bill_id WHERE +b.status = 'paga'
+               UNION ALL SELECT l.customer_id, b.closed_at FROM link l JOIN merged m ON m.id = l.bill_id
+                 JOIN table_bills b ON b.id = m.into_id WHERE +b.status = 'paga'
                UNION ALL SELECT customer_id, created_at FROM receivables WHERE status != 'cancelada'
              ) WHERE customer_id IS NOT NULL GROUP BY customer_id
            ) sale ON sale.customer_id = c.id
-           WHERE c.anonymized_at IS NULL AND COALESCE(sale.last, c.created_at) < ?
+           WHERE c.anonymized_at IS NULL AND c.created_at < ?1 AND COALESCE(sale.last, c.created_at) < ?1
            ORDER BY c.id`,
         )
         .all(cutoffIso) as Row[]
