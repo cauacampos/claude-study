@@ -112,8 +112,8 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   baixo **Finalizar pedido · R$ ...** leva à finalização; o carrinho fica salvo no aparelho. Com
   o site pausado, aparece um aviso e o cardápio volta a ser só para ver. **Seus pedidos** mostra
   os pedidos feitos deste aparelho nos últimos 2 dias, com a situação, e **Esquecer neste
-  aparelho** (apaga os links dos pedidos, os dados lembrados e o carrinho; aparece sempre que
-  houver algo guardado, mesmo sem pedido em andamento). No topo, **Área da equipe** leva ao
+  aparelho** (apaga os links dos pedidos, os dados lembrados, o carrinho e o nome/pedidos guardados pelo QR
+  da mesa; aparece sempre que houver algo guardado, mesmo sem pedido em andamento). No topo, **Área da equipe** leva ao
   login (já logado: **Ir para o painel**); o login tem o link **Ver o cardápio** de volta. Um
   endereço que não existe cai no cardápio.
 - **Finalizar pedido** (`/pedido`, público, sem conta): no estilo "falta só um passo", em
@@ -626,7 +626,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   - **pedido mínimo** sobre os itens (sem a taxa); site **pausado** ou delivery/retirada
     desligados recusam o pedido;
   - **cupom**: código sem diferenciar maiúsculas; inválido, desativado, vencido (`validUntil`
-    é o último dia) ou esgotado (`maxUses`, contam os pedidos não cancelados) → "Cupom inválido ou
+    é o último dia) ou esgotado (`maxUses`, contam os pedidos não cancelados em que o desconto valeu) → "Cupom inválido ou
     expirado"; abaixo do mínimo do cupom avisa o valor (e conta como tentativa errada no limite). O desconto é % dos itens (arredondado) ou
     valor fixo (até o valor dos itens) e vai para o `discount_cents` do pedido. As condições
     do cupom (tipo, valor, mínimo) ficam guardadas no pedido: mudar o cupom depois não mexe em
@@ -1104,8 +1104,10 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
     (`ONLINE_ORDER_RETENTION_DAYS`), ou criados há mais de 90 dias e nunca terminados, perdem
     nome, telefone, endereço, observações (do pedido e dos itens), motivos de cancelamento
     (viram "(removido)"), troco, o código de acompanhamento e o nome copiado para a conta a
-    receber (o pedido, os valores e a venda ficam); pedido com **fiado em aberto** fica de fora
-    até ser pago (o nome é de quem deve);
+    receber, com o motivo de cancelamento dela (o pedido, os valores e a venda ficam); pedido com
+    **fiado em aberto** guarda só nome e telefone de quem deve até a conta ser paga ou cancelada
+    (perdoada) — o resto sai já. Enquanto houver conta em aberto numa forma que exige cliente,
+    ela não pode deixar de exigir (e mudar isso vai para a trilha);
   - **trava** (a referência são as rodadas registradas desde a última **forçada**, que reinicia
     a referência; assim um relógio adiantado uma vez não trava para sempre):
     - `relogio`: há rodada registrada com hora **depois de agora** (o relógio voltou);

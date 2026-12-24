@@ -12,7 +12,7 @@ import { money } from "../lib/format";
 import { addLine, lineKey, lineTotal, quantityOf, setQuantity, type Choice } from "./pos/cart";
 import { ComboModal } from "./pos/ComboModal";
 import { Stepper } from "./pos/Stepper";
-import { MAX_PER_LINE, MAX_UNITS, forgetDevice, myOrders, pruneMyOrders, savedContact, useOnlineCart } from "./online/online";
+import { MAX_PER_LINE, MAX_UNITS, forgetDevice, hasDeviceData, myOrders, pruneMyOrders, useOnlineCart } from "./online/online";
 import { STATUS_LABEL } from "./online/TrackOrderPage";
 
 /**
@@ -27,10 +27,10 @@ export function CatalogPage() {
   const [error, setError] = useState<string | null>(null);
   const [combo, setCombo] = useState<Product | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const { cart, setCart, byId } = useOnlineCart(items);
+  const { cart, setCart, clearCart, byId } = useOnlineCart(items);
   const [recent, setRecent] = useState<OnlineOrder[]>([]);
   // Há algo deste cliente guardado no aparelho (dados lembrados ou links de pedidos)?
-  const [stored, setStored] = useState(() => !!savedContact() || myOrders().length > 0);
+  const [stored, setStored] = useState(hasDeviceData);
 
   const load = useCallback(() => {
     setError(null);
@@ -115,7 +115,7 @@ export function CatalogPage() {
                 className="btn btn--small btn--ghost"
                 onClick={() => {
                   forgetDevice();
-                  setCart(() => []);
+                  clearCart();
                   setRecent([]);
                   setStored(false);
                 }}
@@ -124,7 +124,7 @@ export function CatalogPage() {
               </button>
             </div>
             {recent.length === 0 && (
-              <p className="muted small">Seus dados de contato ou links de pedidos anteriores estão guardados neste aparelho.</p>
+              <p className="muted small">Seus dados, o carrinho ou links de pedidos anteriores estão guardados neste aparelho.</p>
             )}
             <ul>
               {recent.map((o) => (

@@ -54,7 +54,8 @@ export function PrivacyNoticePage() {
             <h2>Cardápio e pedido pela mesa</h2>
             <p>
               Para ver o cardápio ou pedir pelo QR code da mesa você <strong>não precisa de cadastro nem de login</strong>.
-              Se quiser, pode informar um nome para o garçom chamar você; ele fica só no pedido. O endereço IP da conexão é
+              Se quiser, pode informar um nome para o garçom chamar você; ele fica no pedido e, para a próxima vez, neste
+              aparelho (apague em <strong>Esquecer neste aparelho</strong>, no cardápio). O endereço IP da conexão é
               usado apenas para proteger o sistema contra abusos (limite de pedidos e de tentativas de login), fica só na
               memória do servidor por alguns minutos e não é guardado.
             </p>
@@ -65,7 +66,8 @@ export function PrivacyNoticePage() {
             <p>
               Também <strong>sem cadastro nem login</strong>. Pedimos só nome e telefone (para confirmar e falar com você
               sobre o pedido) e, no delivery, o endereço e um complemento. Esses dados ficam só naquele pedido e são
-              apagados <strong>90 dias</strong> depois que ele termina (o pedido e o valor ficam, sem identificar você).
+              apagados <strong>90 dias</strong> depois que ele termina (o pedido e o valor ficam, sem identificar você). Se ficar
+              valor em aberto (fiado), guardamos só nome e telefone até a conta ser paga ou encerrada.
               Você recebe um link secreto para acompanhar o pedido; quem tiver o link vê a situação, os itens e os valores,
               nunca o seu nome, telefone ou endereço. O pagamento é feito na entrega ou na retirada: o site não pede dados
               de cartão.
@@ -73,7 +75,7 @@ export function PrivacyNoticePage() {
             <p>
               Neste aparelho ficam guardados o carrinho e os links dos seus pedidos dos últimos 2 dias. Seus dados de
               contato só ficam guardados se você marcar <strong>Lembrar meus dados neste aparelho</strong>; para apagar,
-              desmarque essa opção ou toque em <strong>Esquecer neste aparelho</strong> em "Seus pedidos" no cardápio.
+              desmarque essa opção ou toque em <strong>Esquecer neste aparelho</strong> no topo do cardápio.
             </p>
           </section>
 

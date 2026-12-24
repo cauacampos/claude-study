@@ -120,12 +120,20 @@ export class PaymentMethodsService {
 
   /**
    * Mudar taxa/prazo vale para os próximos pagamentos; os já registrados não mudam. Mudança de
-   * taxa ou prazo entra na trilha (antes e depois).
+   * taxa, prazo ou "exige cliente" entra na trilha (antes e depois). Não deixa de exigir cliente
+   * enquanto houver conta em aberto na forma (o nome é de quem deve).
    */
   update(code: string, input: z.input<typeof updatePaymentMethodSchema>, actor?: AuthUser): PaymentMethod {
     const d = updatePaymentMethodSchema.parse(input);
     const c = this.get(code);
     return transaction(this.db, () => {
+      // Deixar de exigir cliente com conta em aberto: a retenção passaria a apagar o nome de quem deve.
+      if (c.requiresCustomer && d.requiresCustomer === false) {
+        const open = this.db
+          .prepare("SELECT 1 FROM receivables WHERE payment_method = ? AND status = 'pendente' LIMIT 1")
+          .get(code);
+        if (open) throw new ConflictError("Há contas em aberto nesta forma: receba ou cancele antes de deixar de exigir o cliente");
+      }
       this.db
         .prepare(
           `UPDATE payment_methods SET name = ?, fee_percent = ?, settlement_days = ?, is_cash = ?, requires_customer = ?,
@@ -144,7 +152,11 @@ export class PaymentMethodsService {
           code,
         );
       const after = this.get(code);
-      if (after.feePercent !== c.feePercent || after.settlementDays !== c.settlementDays) {
+      if (
+        after.feePercent !== c.feePercent ||
+        after.settlementDays !== c.settlementDays ||
+        after.requiresCustomer !== c.requiresCustomer
+      ) {
         this.audit.record({
           userId: actor?.id,
           action: "pagamento.forma",
@@ -155,6 +167,9 @@ export class PaymentMethodsService {
             feeTo: after.feePercent,
             daysFrom: c.settlementDays,
             daysTo: after.settlementDays,
+            ...(after.requiresCustomer !== c.requiresCustomer
+              ? { requiresCustomer: { from: c.requiresCustomer, to: after.requiresCustomer } }
+              : {}),
           },
         });
       }

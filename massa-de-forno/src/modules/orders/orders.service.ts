@@ -604,19 +604,19 @@ export class OrdersService {
   }
 
   /** Adiciona um item (fica "pendente" até ser enviado à cozinha com /send). */
-  addItem(orderId: number, input: z.input<typeof orderItemSchema>): Order {
+  addItem(orderId: number, input: z.input<typeof orderItemSchema>, actorId: number | null = null): Order {
     const item = orderItemSchema.parse(input);
     return transaction(this.db, () => {
       this.assertActive(orderId);
       this.insertItem(orderId, item);
-      this.reapplyCoupon(orderId);
+      this.reapplyCoupon(orderId, actorId);
       this.recalcStatus(orderId);
       return this.get(orderId);
     });
   }
 
   /** Remove um item que ainda não foi para a cozinha (status "pendente"). */
-  removeItem(orderId: number, itemId: number): Order {
+  removeItem(orderId: number, itemId: number, actorId: number | null = null): Order {
     return transaction(this.db, () => {
       this.assertActive(orderId);
       const item = this.getItemRow(orderId, itemId);
@@ -626,7 +626,7 @@ export class OrdersService {
       }
       this.deps.loyalty.releaseByItem(itemId); // se era um prêmio de fidelidade, ele volta
       this.db.prepare("DELETE FROM order_items WHERE id = ? OR parent_item_id = ?").run(itemId, itemId);
-      this.reapplyCoupon(orderId);
+      this.reapplyCoupon(orderId, actorId);
       this.recalcStatus(orderId);
       return this.get(orderId);
     });
@@ -806,7 +806,7 @@ export class OrdersService {
    * zero. O pedido precisa ser do cliente dono do prêmio (no pedido ou na
    * conta da mesa). Se o item for removido/cancelado, o prêmio volta.
    */
-  redeemReward(orderId: number, rewardId: number): Order {
+  redeemReward(orderId: number, rewardId: number, actorId: number | null = null): Order {
     return transaction(this.db, () => {
       const o = this.assertActive(orderId);
       let customerId = o.customerId;
@@ -824,7 +824,7 @@ export class OrdersService {
       });
       this.db.prepare("UPDATE order_items SET unit_price_cents = 0 WHERE id = ?").run(itemId);
       this.deps.loyalty.markRedeemed(rewardId, orderId, itemId);
-      this.reapplyCoupon(orderId);
+      this.reapplyCoupon(orderId, actorId);
       this.recalcStatus(orderId);
       return this.get(orderId);
     });

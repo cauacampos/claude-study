@@ -94,7 +94,9 @@ export function useOnlineCart(items: PublicMenuItem[] | null) {
       return next;
     });
   }, []);
-  return { cart, setCart, byId, loaded };
+  /** Esvazia só na tela, sem gravar nada (usado depois de "esquecer neste aparelho"). */
+  const clearCart = useCallback(() => setCartState([]), []);
+  return { cart, setCart, clearCart, byId, loaded };
 }
 
 const ORDERS_KEY = "mdf.pedidos";
@@ -160,12 +162,26 @@ export function saveContact(c: Contact | null) {
   }
 }
 
-/** "Esquecer neste aparelho": tira os links dos pedidos, os dados lembrados e o carrinho. */
+/** Há algo deste cliente guardado no aparelho (pedido pelo site ou pela mesa)? */
+export function hasDeviceData(): boolean {
+  try {
+    return [ORDERS_KEY, CONTACT_KEY, CART_KEY].some((k) => localStorage.getItem(k) !== null && localStorage.getItem(k) !== "[]") ||
+      Object.keys(localStorage).some((k) => k.startsWith("mdf.mesa."));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * "Esquecer neste aparelho": tira os links dos pedidos, os dados lembrados, o carrinho e o
+ * que o pedido pela mesa (QR) guardou (nome e pedidos da mesa).
+ */
 export function forgetDevice() {
   try {
     localStorage.removeItem(ORDERS_KEY);
     localStorage.removeItem(CONTACT_KEY);
     localStorage.removeItem(CART_KEY);
+    for (const k of Object.keys(localStorage)) if (k.startsWith("mdf.mesa.")) localStorage.removeItem(k);
   } catch {
     /* sem armazenamento */
   }

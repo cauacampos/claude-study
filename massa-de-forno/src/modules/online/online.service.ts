@@ -436,7 +436,7 @@ export class OnlineOrdersService {
 }
 
 const COUPON_SELECT = `SELECT c.*,
-  (SELECT COUNT(*) FROM orders o WHERE o.coupon_id = c.id AND o.status != 'cancelado') AS uses
+  (SELECT COUNT(*) FROM orders o WHERE o.coupon_id = c.id AND o.status != 'cancelado' AND o.discount_cents > 0) AS uses
   FROM coupons c`;
 
 function toCoupon(r: Row): Coupon {

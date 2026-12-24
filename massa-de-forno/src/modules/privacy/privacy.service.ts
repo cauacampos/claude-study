@@ -153,44 +153,51 @@ export class PrivacyService {
    * Pedidos do site (delivery/retirada) terminados antes de `cutoff` (ou criados antes dele e
    * nunca terminados: pedido falso nunca recusado, entregue e nunca pago): tira nome, telefone,
    * endereço, observações e motivos de cancelamento (do pedido e dos itens, texto livre), troco
-   * e o código de acompanhamento, e o nome que foi copiado para a conta a receber. Pedido com
-   * fiado em aberto fica de fora até ser pago (senão a dívida fica sem dono). Pedido, valores e venda ficam. Devolve quantos
-   * pedidos foram limpos. Roda dentro da transação de quem chama.
+   * e o código de acompanhamento, e o nome e o motivo de cancelamento da conta a receber.
+   * Pedido com fiado em aberto (forma que exige cliente) guarda só nome e telefone de quem deve,
+   * até a conta ser paga ou cancelada (perdoada); o resto sai já. Pedido, valores e venda ficam.
+   * Devolve quantos pedidos foram limpos. Roda dentro da transação de quem chama.
    */
   private clearOnlineOrders(cutoff: string): number {
-    const ids = (
-      this.db
-        .prepare(
-          `SELECT id FROM orders
-           WHERE source = 'cliente' AND type != 'mesa'
-             AND ((status IN ('fechado','cancelado') AND COALESCE(closed_at, updated_at) < ?) OR created_at < ?)
-             -- Fiado (forma que exige cliente) ainda em aberto: o nome é de quem deve; fica até pagar.
-             AND NOT EXISTS (SELECT 1 FROM receivables r JOIN payment_methods m ON m.code = r.payment_method
-                             WHERE r.order_id = orders.id AND r.status = 'pendente' AND m.requires_customer = 1)
-             AND (customer_name IS NOT NULL OR customer_phone IS NOT NULL OR delivery_address IS NOT NULL
-                  OR tracking_code IS NOT NULL OR notes IS NOT NULL OR COALESCE(cancel_reason, '(removido)') != '(removido)'
+    const OPEN_FIADO = `EXISTS (SELECT 1 FROM receivables r JOIN payment_methods m ON m.code = r.payment_method
+                        WHERE r.order_id = orders.id AND r.status = 'pendente' AND m.requires_customer = 1)`;
+    // O que sai mesmo com fiado em aberto.
+    const REST_LEFT = `(delivery_address IS NOT NULL OR tracking_code IS NOT NULL OR notes IS NOT NULL
+                  OR change_for_cents IS NOT NULL OR COALESCE(cancel_reason, '(removido)') != '(removido)'
                   OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = orders.id
-                             AND (i.notes IS NOT NULL OR COALESCE(i.cancel_reason, '(removido)') != '(removido)'))
-                  OR EXISTS (SELECT 1 FROM receivables r WHERE r.order_id = orders.id AND r.customer_name IS NOT NULL))`,
-        )
-        .all(cutoff, cutoff) as { id: number }[]
-    ).map((r) => r.id);
-    const clearOrder = this.db.prepare(
-      `UPDATE orders SET customer_name = NULL, customer_phone = NULL, delivery_address = NULL, notes = NULL,
-         cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE '(removido)' END,
-         tracking_code = NULL, change_for_cents = NULL WHERE id = ?`,
+                             AND (i.notes IS NOT NULL OR COALESCE(i.cancel_reason, '(removido)') != '(removido)')))`;
+    const rows = this.db
+      .prepare(
+        `SELECT id, ${OPEN_FIADO} AS fiado FROM orders
+         WHERE source = 'cliente' AND type != 'mesa'
+           AND ((status IN ('fechado','cancelado') AND COALESCE(closed_at, updated_at) < ?) OR created_at < ?)
+           AND (${REST_LEFT}
+                OR (NOT ${OPEN_FIADO} AND (customer_name IS NOT NULL OR customer_phone IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM receivables r WHERE r.order_id = orders.id
+                               AND (r.customer_name IS NOT NULL OR COALESCE(r.cancel_reason, '(removido)') != '(removido)')))))`,
+      )
+      .all(cutoff, cutoff) as { id: number; fiado: number }[];
+    const clearRest = this.db.prepare(
+      `UPDATE orders SET delivery_address = NULL, notes = NULL, tracking_code = NULL, change_for_cents = NULL,
+         cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE '(removido)' END WHERE id = ?`,
     );
+    const clearContact = this.db.prepare("UPDATE orders SET customer_name = NULL, customer_phone = NULL WHERE id = ?");
     const clearItems = this.db.prepare(
       `UPDATE order_items SET notes = NULL,
          cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE '(removido)' END WHERE order_id = ?`,
     );
-    const clearReceivables = this.db.prepare("UPDATE receivables SET customer_name = NULL WHERE order_id = ?");
-    for (const id of ids) {
-      clearOrder.run(id);
+    const clearReceivables = this.db.prepare(
+      `UPDATE receivables SET customer_name = NULL,
+         cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE '(removido)' END WHERE order_id = ?`,
+    );
+    for (const { id, fiado } of rows) {
+      clearRest.run(id);
       clearItems.run(id);
+      if (fiado) continue; // quem deve: nome e telefone ficam até pagar ou ser perdoado
+      clearContact.run(id);
       clearReceivables.run(id);
     }
-    return ids.length;
+    return rows.length;
   }
 
   /**

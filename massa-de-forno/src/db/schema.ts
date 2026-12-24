@@ -312,8 +312,8 @@ CREATE TABLE IF NOT EXISTS orders (
   coupon_id            INTEGER REFERENCES coupons(id),
   -- Condições do cupom quando o cliente pediu (mudar o cupom depois não mexe neste pedido).
   coupon_kind          TEXT CHECK (coupon_kind IN ('percent','fixed')),
-  coupon_value         INTEGER,
-  coupon_min_cents     INTEGER,
+  coupon_value         INTEGER CHECK (coupon_value >= 0),
+  coupon_min_cents     INTEGER CHECK (coupon_min_cents >= 0),
   payment_preference   TEXT CHECK (payment_preference IN ('pix','dinheiro','cartao')),
   change_for_cents     INTEGER CHECK (change_for_cents > 0),
   tracking_code        TEXT UNIQUE,

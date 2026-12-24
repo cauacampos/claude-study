@@ -163,9 +163,18 @@ test("pedido online: pago na retirada vira venda com a gorjeta; retenção apaga
   s.orders.cancelItem(falso.id, item.id, { reason: "Bia ligou e desistiu" });
 
   // Pago no fiado (só com o nome): enquanto deve, o nome fica
-  const fiado = s.online.create({ ...cliente, customerName: "Caio Fiado", customerPhone: "11 94444-0000", type: "retirada", items: [{ productId: lasanha.id }] });
+  const fiado = s.online.create({
+    ...cliente,
+    customerName: "Caio Fiado",
+    customerPhone: "11 94444-0000",
+    type: "delivery",
+    address: "Rua do Fiado, 1",
+    items: [{ productId: lasanha.id, notes: "alergia a camarão" }],
+  });
   s.orders.send(fiado.id);
-  s.orders.close(fiado.id, { payments: [{ method: "fiado", amountCents: 5000 }] });
+  s.orders.close(fiado.id, { payments: [{ method: "fiado", amountCents: s.orders.get(fiado.id).totals.totalCents }] });
+  // Com fiado em aberto não dá para deixar de exigir cliente na forma (a retenção apagaria o nome)
+  assert.throws(() => s.paymentMethods.update("fiado", { requiresCustomer: false }, dono), /contas em aberto/);
 
   // 91 dias depois: nome, telefone, endereço, código, observações e motivos somem; a venda fica
   s.privacy.runRetention(dono, { force: true }, Date.now() + 91 * 86_400_000);
@@ -178,8 +187,13 @@ test("pedido online: pago na retirada vira venda com a gorjeta; retenção apaga
   assert.deepEqual({ ...f }, { customer_name: null, customer_phone: null });
   const fi = db.prepare("SELECT notes, cancel_reason FROM order_items WHERE order_id = ?").get(falso.id) as Record<string, unknown>;
   assert.deepEqual({ ...fi }, { notes: null, cancel_reason: "(removido)" });
-  const devendo = db.prepare("SELECT customer_name FROM orders WHERE id = ?").get(fiado.id) as { customer_name: string | null };
-  assert.equal(devendo.customer_name, "Caio Fiado", "fiado em aberto: o nome de quem deve fica");
+  const devendo = db
+    .prepare("SELECT customer_name, customer_phone, delivery_address, tracking_code FROM orders WHERE id = ?")
+    .get(fiado.id) as Record<string, unknown>;
+  // Fiado em aberto: só nome e telefone de quem deve ficam; endereço, link e observações saem
+  assert.deepEqual({ ...devendo }, { customer_name: "Caio Fiado", customer_phone: "11944440000", delivery_address: null, tracking_code: null });
+  const notaFiado = db.prepare("SELECT notes FROM order_items WHERE order_id = ?").get(fiado.id) as { notes: string | null };
+  assert.equal(notaFiado.notes, null);
   const recFiado = db.prepare("SELECT customer_name FROM receivables WHERE order_id = ?").get(fiado.id) as { customer_name: string | null };
   assert.equal(recFiado.customer_name, "Caio Fiado");
   // Rodar de novo não limpa nada de novo
@@ -193,7 +207,7 @@ test("pedido online: desconto do cupom acompanha os itens e não come a gorjeta"
   s.online.saveCoupon(null, { code: "FIXO20", kind: "fixed", value: 2000, minOrderCents: 5000 }, dono);
   s.online.saveCoupon(null, { code: "DEZ", kind: "percent", value: 10 }, dono);
 
-  // Fixo com mínimo: a equipe tira a lasanha -> abaixo do mínimo, o cupom sai
+  // Fixo com mínimo: a equipe tira a lasanha -> abaixo do mínimo, o desconto fica 0 (o cupom fica)
   const a = s.online.create({
     ...cliente,
     type: "retirada",
@@ -224,6 +238,8 @@ test("pedido online: desconto do cupom acompanha os itens e não come a gorjeta"
   const mais = s.orders.addItem(b.id, { productId: lasanha.id });
   assert.equal(mais.totals.discountCents, 1000);
 
+  // Mandar o mesmo desconto (ex.: fechamento sem mexer) não tira o cupom
+  assert.equal(s.orders.update(b.id, { discountCents: 1000 }, dono).online?.couponCode, "DEZ");
   // Desconto à mão da gestão substitui o cupom e não é sobrescrito depois
   const manual = s.orders.update(b.id, { discountCents: 300 }, dono);
   assert.equal(manual.online?.couponCode, null);

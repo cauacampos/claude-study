@@ -44,10 +44,10 @@ export function ordersRoutes(service: OrdersService): Router {
     res.json(service.update(idParam.parse(req.params.id), req.body, currentUser(req)));
   });
   r.post("/:id/items", allow(FLOOR), (req, res) => {
-    res.status(201).json(service.addItem(idParam.parse(req.params.id), req.body));
+    res.status(201).json(service.addItem(idParam.parse(req.params.id), req.body, currentUser(req).id));
   });
   r.delete("/:id/items/:itemId", allow(FLOOR), (req, res) => {
-    res.json(service.removeItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId)));
+    res.json(service.removeItem(idParam.parse(req.params.id), idParam.parse(req.params.itemId), currentUser(req).id));
   });
   // Cancela item já enviado (não cobra; insumo usado não volta): só gerência
   r.post("/:id/items/:itemId/cancel", allow(ADMIN), (req, res) => {
@@ -73,7 +73,7 @@ export function ordersRoutes(service: OrdersService): Router {
   // Resgate de prêmio de fidelidade: { "rewardId": 3 }
   r.post("/:id/redeem", allow(FLOOR), (req, res) => {
     const { rewardId } = z.object({ rewardId: z.number().int().positive() }).parse(req.body);
-    res.json(service.redeemReward(idParam.parse(req.params.id), rewardId));
+    res.json(service.redeemReward(idParam.parse(req.params.id), rewardId, currentUser(req).id));
   });
   r.post("/:id/deliver", allow(FLOOR), (req, res) => {
     res.json(service.deliver(idParam.parse(req.params.id)));
