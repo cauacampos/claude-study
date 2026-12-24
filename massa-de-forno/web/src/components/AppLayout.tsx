@@ -55,7 +55,7 @@ export function AppLayout() {
 
   return (
     <div className="app">
-      <header className="topbar">
+      <header className={`topbar ${menuOpen ? "topbar--open" : ""}`}>
         <button
           className="icon-btn topbar__menu"
           aria-label={menuOpen ? "Fechar menu" : "Abrir menu"}

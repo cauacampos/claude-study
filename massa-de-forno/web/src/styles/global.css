@@ -2070,8 +2070,8 @@ button {
    Responsividade
    -------------------------------------------------------------------------- */
 
-/* Notebook: menu mais compacto e sem o nome do usuário ao lado da foto. */
-@media (max-width: 1439px) {
+/* Notebook e monitor comum: menu mais compacto e sem o nome do usuário ao lado da foto. */
+@media (max-width: 1559px) {
   .topbar {
     gap: 14px;
   }
@@ -2086,8 +2086,8 @@ button {
   }
 }
 
-/* Notebook pequeno: 9 itens não cabem com ícone; fica só o texto. */
-@media (min-width: 1200px) and (max-width: 1365px) {
+/* Notebook: os 10 itens não cabem com ícone; fica só o texto. */
+@media (min-width: 1200px) and (max-width: 1439px) {
   .nav__link svg {
     display: none;
   }
@@ -2132,9 +2132,18 @@ button {
 
 /* Tablet/notebook pequeno: menu vira gaveta lateral. */
 @media (max-width: 1199px) {
+  /* Sem backdrop-filter: ele prenderia a gaveta (position: fixed) dentro da altura da barra. */
   .topbar {
     gap: 12px;
     padding: 0 16px;
+    background: var(--surface);
+    backdrop-filter: none;
+  }
+
+  /* Com o menu aberto, a barra (que contém a gaveta) passa por cima do fundo escuro e do
+     carrinho do PDV; as janelas (50) continuam acima. */
+  .topbar--open {
+    z-index: 47;
   }
 
   .topbar__menu {
@@ -2172,7 +2181,7 @@ button {
     display: block;
     position: fixed;
     inset: 68px 0 0;
-    z-index: 25;
+    z-index: 46;
     background: rgb(0 0 0 / 0.35);
   }
 
@@ -3511,6 +3520,11 @@ button {
 .btn--danger {
   background: var(--red);
   border-color: var(--red);
+  color: var(--on-primary);
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 88%, var(--text));
 }
 
 .stock-tabs {
@@ -4667,6 +4681,10 @@ button {
 
 .orders-tabs {
   align-self: flex-start;
+  grid-template-columns: repeat(3, auto);
+}
+
+.orders-tabs.segmented--2 {
   grid-template-columns: repeat(2, auto);
 }
 
@@ -4845,7 +4863,15 @@ button {
 @media (max-width: 600px) {
   .orders-tabs {
     align-self: stretch;
+    grid-template-columns: auto auto 1fr;
+  }
+
+  .orders-tabs.segmented--2 {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .orders-tabs .segmented__btn {
+    padding: 0 10px;
   }
 
   .track-kpis.kpis {
@@ -4956,7 +4982,8 @@ button {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 16px;
-  background: var(--green-soft);
+  /* Verde suave sobre fundo opaco: a barra é fixa e o formulário passa por baixo dela. */
+  background: linear-gradient(var(--green-soft), var(--green-soft)), var(--surface);
   color: var(--green);
   border-bottom: 1px solid var(--border);
 }
