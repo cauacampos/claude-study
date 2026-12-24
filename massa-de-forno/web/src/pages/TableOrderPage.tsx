@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { CheckCircle2, Clock, Plus, Send, ShoppingCart, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
 import type { CustomerOrder, CustomerOrderStatus, Product, PublicMenuItem } from "../api/types";
 import { Logo } from "../components/Logo";
 import { MenuBrowser } from "../components/MenuBrowser";
@@ -28,9 +27,6 @@ const STATUS: Record<CustomerOrderStatus, { label: string; tone: string }> = {
 /** Limites do pedido pelo QR (os mesmos da API). */
 const MAX_PER_LINE = 20;
 const MAX_UNITS = 30;
-
-/** Nome digitado no último pedido, lembrado só no celular do próprio cliente. */
-const NAME_KEY = "mdf.mesa.nome";
 
 /** Pedidos de mais de 12 h (outra visita) não aparecem mais em "Seus pedidos". */
 const KEEP_MS = 12 * 60 * 60 * 1000;
@@ -67,24 +63,12 @@ export function TableOrderPage() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [combo, setCombo] = useState<Product | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(() => localStorage.getItem("mdf.mesa.nome") ?? "");
   const [notes, setNotes] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [myIds, setMyIds] = useMyOrders(token);
-
-  // Aparelho da equipe (login aberto) atende várias mesas: não lembra o nome de um cliente para o
-  // próximo. Enquanto não dá para saber se há login, também não lê nem guarda.
-  const { user, loading: checkingLogin, restoreError } = useAuth();
-  const remembersName = !checkingLogin && !restoreError && !user;
-  useEffect(() => {
-    if (remembersName) setName((n) => n || (localStorage.getItem(NAME_KEY) ?? ""));
-  }, [remembersName]);
-  // Nome que tenha ficado neste aparelho antes do login não volta depois que a equipe sair.
-  useEffect(() => {
-    if (user) localStorage.removeItem(NAME_KEY);
-  }, [user]);
 
   const load = useCallback(() => {
     setMenuError(null);
@@ -150,9 +134,8 @@ export function TableOrderPage() {
         },
       });
       // Nome vazio não fica guardado (nada a lembrar).
-      if (!remembersName) setName("");
-      else if (name.trim()) localStorage.setItem(NAME_KEY, name.trim());
-      else localStorage.removeItem(NAME_KEY);
+      if (name.trim()) localStorage.setItem("mdf.mesa.nome", name.trim());
+      else localStorage.removeItem("mdf.mesa.nome");
       setMyIds([...myIds, order.id]);
       setCart([]);
       setNotes("");
@@ -186,11 +169,6 @@ export function TableOrderPage() {
       </header>
 
       <main className="content public__content table-order">
-        {user && (
-          <p className="alert" role="note">
-            Login da equipe aberto: anote você o pedido e <strong>não entregue este aparelho ao cliente</strong>.
-          </p>
-        )}
         {tableError && (
           <div className="alert public__error" role="alert">
             <p>{tableError}</p>

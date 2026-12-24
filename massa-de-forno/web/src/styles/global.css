@@ -2621,7 +2621,7 @@ button {
   padding-bottom: 104px;
 }
 
-.table-order > .alert {
+.table-order > .alert--ok {
   margin-bottom: 16px;
 }
 
@@ -2840,9 +2840,11 @@ button {
   gap: 6px;
 }
 
-.qr-card__order {
+/* Botão só de desenvolvimento: tracejado para não parecer parte do sistema. */
+.qr-card__dev {
   flex: 1 0 100%;
-  height: 40px;
+  border: 1px dashed var(--primary);
+  color: var(--primary);
 }
 
 /* Impressão: só os cartões, 3 por linha, sem botões nem menu. */
@@ -2853,7 +2855,6 @@ button {
   .qr-page__intro,
   .tables-view-switch,
   .qr-card__actions,
-  .qr-card .chip,
   .qr-card--off {
     display: none !important;
   }

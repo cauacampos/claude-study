@@ -153,15 +153,13 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     conta aberta sem nenhum pedido: **Liberar mesa** (caixa);
   - mesa juntada mostra a conta da principal e **Separar esta mesa**.
   Dono e gerente também têm **Nova mesa**, editar número e lugares (lápis no painel, só com a
-  mesa sem conta) e a aba **QR codes**: um cartão por mesa com o QR, **Pedir por esta
-  mesa** (abre em outra aba a mesma tela que o cliente vê pelo QR, para a **equipe** anotar o
-  pedido quando o celular do cliente não abre; mesa inativa ou reservada não tem), **Copiar
-  link**, **Novo código** (o QR antigo para de funcionar; use se uma foto do QR vazou) e
-  **Imprimir** (só os cartões, 3 por linha). Não entregue ao cliente o aparelho com o login
-  aberto: dali ele chega ao painel. Se for ele quem vai digitar num aparelho da casa,
-  abra o link copiado numa janela anônima e feche-a depois de cada cliente. Se o sistema estiver aberto em `localhost`, a tela avisa que esse
+  mesa sem conta) e a aba **QR codes**: um cartão por mesa com o QR, **Copiar link**, **Novo
+  código** (o QR antigo para de funcionar; use se uma foto do QR vazou) e **Imprimir** (só os
+  cartões, 3 por linha). Se o sistema estiver aberto em `localhost`, a tela avisa que esse
   endereço não abre no celular do cliente: abra pelo endereço da rede ou do site antes de
-  imprimir. A cozinha não vê a tela de mesas.
+  imprimir. Rodando com `npm run dev`, cada cartão tem também **Testar tela (dev)**, que abre a
+  tela do cliente daquela mesa sem ler o QR: é só para quem desenvolve conferir a tela, e não
+  existe na versão final (`npm run build`). A cozinha não vê a tela de mesas.
 - **Cozinha** (`/cozinha`, todos os perfis): as comandas enviadas, cada uma com mesa ou
   balcão/delivery e cliente, número do pedido (e do envio, quando é o 2º, 3º...), observação
   do pedido em destaque, itens com quantidade, "do Combo X" nas escolhas de combo e a
@@ -887,11 +885,6 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   sem pagamento, a conta é
   cancelada e a mesa volta a ficar livre: quem só "testou" não prende a mesa. Conta aberta
   pelo garçom nunca é cancelada assim.
-- O nome digitado fica lembrado só no aparelho **sem login** (o celular do cliente). Com o login
-  da equipe aberto, ou se não deu para conferir o login, a tela não lê nem guarda o nome e limpa
-  o campo depois de cada pedido: o nome de um cliente não vai parar no pedido da mesa seguinte.
-  Com o login aberto ela também apaga o nome que já estivesse no aparelho e mostra no topo o
-  aviso para não entregar o aparelho ao cliente.
 - Limites contra abuso: até 20 linhas e 30 unidades por pedido, até 20 de cada item,
   observações curtas (140 caracteres no item e na escolha do combo, 200 no pedido), e no
   máximo **3 pedidos do QR esperando o garçom** (não aceitos) na mesma mesa (o quarto recebe 429 "aguarde a

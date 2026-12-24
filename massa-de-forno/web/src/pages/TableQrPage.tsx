@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { Link } from "react-router-dom";
-import { Copy, Printer, QrCode, RefreshCw, ShoppingCart } from "lucide-react";
+import { Copy, FlaskConical, Printer, QrCode, RefreshCw } from "lucide-react";
 import { api } from "../api/client";
 import type { TableQrCode } from "../api/types";
 import { Modal } from "../components/Modal";
@@ -92,15 +92,10 @@ export function TableQrPage({ viewSwitch }: { viewSwitch: ReactNode }) {
         Cole um em cada mesa. O cliente aponta a câmera, vê o cardápio e faz o pedido; ele aparece no PDV para o
         garçom confirmar.
       </p>
-      <p className="muted qr-page__intro">
-        <strong>Pedir por esta mesa</strong> abre essa mesma tela aqui, para a equipe anotar o pedido.{" "}
-        <strong>Não entregue este aparelho ao cliente</strong>: ele está com o seu login aberto.
-      </p>
       {local && (
         <p className="alert qr-page__intro">
           Você está usando o sistema em <strong>{window.location.host}</strong>: esse endereço só abre neste computador.
           Para os celulares dos clientes, abra o sistema pelo endereço da rede (ou o do site) antes de imprimir.
-          Enquanto isso, use <strong>Pedir por esta mesa</strong>.
         </p>
       )}
       {notice && (
@@ -134,19 +129,18 @@ export function TableQrPage({ viewSwitch }: { viewSwitch: ReactNode }) {
               )}
               <p className="qr-card__hint">Aponte a câmera para ver o cardápio e pedir</p>
               {c.status === "inativa" && <span className="chip">Mesa inativa: o QR não funciona</span>}
-              {c.status === "reservada" && <span className="chip chip--warn">Reservada: abra no Salão</span>}
               <div className="qr-card__actions">
-                {/* Mesmo endereço do QR, para pedir por este aparelho quando o celular não abre.
-                    Inativa e reservada (sem conta aberta) não recebem pedido pelo QR. */}
-                {(c.status === "livre" || c.status === "ocupada") && (
+                {/* Só no desenvolvimento (npm run dev): abre a tela do cliente sem ler o QR, para conferir
+                    a tela. O Vite tira este trecho da versão final (npm run build). */}
+                {import.meta.env.DEV && (
                   <Link
                     to={pathFor(c.qrToken)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="btn btn--small btn--primary qr-card__order"
-                    aria-label={`Pedir por esta mesa: mesa ${c.number} (abre em outra aba)`}
+                    className="btn btn--small qr-card__dev"
+                    aria-label={`Testar tela (dev): mesa ${c.number} (abre em outra aba)`}
                   >
-                    <ShoppingCart size={14} aria-hidden /> Pedir por esta mesa
+                    <FlaskConical size={14} aria-hidden /> Testar tela (dev)
                   </Link>
                 )}
                 <button type="button" className="btn btn--small" onClick={() => void copy(c)}>
