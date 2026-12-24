@@ -552,7 +552,11 @@ CREATE TABLE IF NOT EXISTS receivables (
 
 CREATE INDEX IF NOT EXISTS idx_orders_status       ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_bill         ON orders(bill_id);
+CREATE INDEX IF NOT EXISTS idx_orders_closed       ON orders(status, closed_at);
+CREATE INDEX IF NOT EXISTS idx_orders_created      ON orders(created_at);
 CREATE INDEX IF NOT EXISTS idx_bills_table         ON table_bills(table_id, status);
+CREATE INDEX IF NOT EXISTS idx_bills_closed        ON table_bills(status, closed_at);
+CREATE INDEX IF NOT EXISTS idx_bills_opened        ON table_bills(opened_at);
 CREATE INDEX IF NOT EXISTS idx_orders_customer     ON orders(customer_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_order   ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_status  ON order_items(status);

@@ -5,6 +5,7 @@ import { addDays, localParts, today } from "../src/shared/dates.js";
 import { openDatabase } from "../src/db/connection.js";
 import { ReportsService } from "../src/modules/reports/reports.service.js";
 import { createServices } from "../src/services.js";
+import { Turns } from "../src/shared/turns.js";
 
 /** Cenário: uma mesa (garçom, 2 lasanhas, Pix) e um balcão (caixa, lasanha + refri, crédito). */
 function scenario() {
@@ -181,4 +182,39 @@ test("relatórios em lotes: mesmo resultado, sem prender a API, e param quando a
   const abandoned = oneByOne.summary({ all: "true" }, stop.signal);
   stop.abort();
   await assert.rejects(abandoned, { name: "AbortError" });
+});
+
+test("no máximo dois relatórios longos por vez; os curtos não esperam e quem desiste na fila nem começa", async () => {
+  const { s, db } = scenario();
+  // O primeiro registro há 500 dias torna "todo o período" longo; as vendas são de hoje.
+  db.prepare("UPDATE ingredient_movements SET created_at = ? WHERE id = (SELECT MIN(id) FROM ingredient_movements)").run(
+    new Date(Date.now() - 500 * 86_400_000).toISOString(),
+  );
+  const reports = new ReportsService(db, { orders: s.orders, bills: s.bills }, 1);
+  const done: string[] = [];
+  const stop = new AbortController();
+  const long = ["a", "b", "c", "d"].map((name) =>
+    reports.summary({ all: "true" }, name === "c" ? stop.signal : undefined).then(
+      (r) => done.push(`${name}: ${r.sales.closedSales}`),
+      (err: Error) => done.push(`${name}: ${err.name}`),
+    ),
+  );
+  stop.abort();
+  const today = reports.summary().then(() => done.push("hoje"));
+  await Promise.all([...long, today]);
+  assert.deepEqual(done.slice(0, 3).sort(), ["a: 2", "b: 2", "hoje"]);
+  assert.deepEqual(done.slice(3), ["c: AbortError", "d: 2"]);
+
+  // Um relatório que falha devolve a vaga: mais dois ainda passam.
+  assert.equal((await reports.summary({ all: "true" })).sales.closedSales, 2);
+  const turns = new Turns(1);
+  const leave = await turns.enter();
+  let entered = false;
+  const second = turns.enter().then((next) => ((entered = true), next));
+  await new Promise(setImmediate);
+  assert.equal(entered, false);
+  leave();
+  leave(); // liberar duas vezes não abre vaga a mais
+  (await second)();
+  assert.equal(entered, true);
 });

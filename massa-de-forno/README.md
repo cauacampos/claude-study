@@ -1173,6 +1173,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - Os relatórios que percorrem as vendas andam em **lotes de 250**, e entre um lote e outro a API
   atende as outras telas: um período longo demora alguns segundos, mas não prende o caixa nem a
   cozinha. Se a tela desiste (trocou de aba ou de período), o relatório para no lote seguinte.
+  Períodos de mais de um mês rodam no máximo **dois por vez**; os outros esperam na fila.
 - As vendas do período são carregadas em lote (`BillsService.getSales`, `OrdersService.getMany`):
   buscar uma por uma travava a API inteira em períodos longos.
 - Só dono/gerente.

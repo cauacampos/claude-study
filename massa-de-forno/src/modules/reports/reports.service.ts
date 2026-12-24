@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Database } from "../../db/connection.js";
 import { AppError } from "../../shared/errors.js";
 import { addDays, localParts, today } from "../../shared/dates.js";
+import { Turns } from "../../shared/turns.js";
 import { dateOnly } from "../../shared/validation.js";
 import type { OrdersService, OrderItem } from "../orders/orders.service.js";
 import type { BillsService } from "../bills/bills.service.js";
@@ -73,6 +74,14 @@ type SaleRef = { mesa: boolean; id: number; closed_at: string };
  */
 const SALES_PER_BATCH = 250;
 
+/**
+ * Relatórios longos (mais de um mês) ao mesmo tempo. A cada volta a API faz um lote de cada
+ * relatório aberto: sem limite, muitos juntos fariam as outras telas esperar. Os curtos não entram
+ * na fila.
+ */
+const LONG_REPORTS_AT_ONCE = 2;
+const LONG_PERIOD_DAYS = 31;
+
 const WEEKDAY_NAMES = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 
 // ---------------------------------------------------------------------------
@@ -131,6 +140,8 @@ export interface ProductRanking {
  * interrompe o relatório no próximo lote, quando quem pediu já desistiu.
  */
 export class ReportsService {
+  private readonly longReports = new Turns(LONG_REPORTS_AT_ONCE);
+
   constructor(
     private readonly db: Database,
     private readonly deps: { orders: OrdersService; bills: BillsService },
@@ -572,14 +583,18 @@ export class ReportsService {
     return { from, to };
   }
 
-  /** Primeiro dia com algum registro que os relatórios usam (pedido, conta de mesa ou estoque). */
+  /**
+   * Primeiro dia com algum registro que os relatórios usam (pedido, conta de mesa ou estoque). Cada
+   * mínimo sai direto de um índice; nas movimentações, um por tipo (o índice é por tipo e data).
+   */
   private firstDay(): string {
+    const movement = ["entrada", "saida", "ajuste", "consumo"]
+      .map((type) => `UNION ALL SELECT MIN(created_at) FROM ingredient_movements WHERE type = '${type}'`)
+      .join(" ");
     const { first } = this.db
       .prepare(
         `SELECT MIN(at) AS first FROM (
-           SELECT MIN(created_at) AS at FROM orders
-           UNION ALL SELECT MIN(opened_at) FROM table_bills
-           UNION ALL SELECT MIN(created_at) FROM ingredient_movements)`,
+           SELECT MIN(created_at) AS at FROM orders UNION ALL SELECT MIN(opened_at) FROM table_bills ${movement})`,
       )
       .get() as { first: string | null };
     return first ? localParts(first).date : today();
@@ -608,30 +623,54 @@ export class ReportsService {
     return [addDays(period.from, 1) + "T99", addDays(period.to, -1)];
   }
 
+  /** Espera a vez (só os longos) e devolve como liberar a vaga. Quem desistiu na fila nem começa. */
+  private async start(period: Period, signal?: AbortSignal): Promise<() => void> {
+    const long = addDays(period.from, LONG_PERIOD_DAYS) < period.to;
+    const leave = long ? await this.longReports.enter() : () => {};
+    await nextTurn();
+    if (signal?.aborted) leave();
+    signal?.throwIfAborted();
+    return leave;
+  }
+
   /**
    * Vendas pagas no período, da mais antiga para a mais nova, um lote de cada vez. Entre os lotes
-   * a API atende as outras telas. Os lotes nunca vêm vazios.
+   * a API atende as outras telas. As vendas são procuradas semana a semana: nem a lista do período
+   * inteiro fica na memória. Os lotes nunca vêm vazios.
    */
   private async *saleBatches(period: Period, signal?: AbortSignal): AsyncGenerator<Sale[]> {
-    const [a, b] = this.utcWindow(period);
-    const bills = this.db.prepare("SELECT id, closed_at FROM table_bills WHERE status = 'paga' AND closed_at BETWEEN ? AND ?").all(a, b) as Row[];
-    const orders = this.db
-      .prepare("SELECT id, closed_at FROM orders WHERE status = 'fechado' AND type != 'mesa' AND closed_at BETWEEN ? AND ?")
-      .all(a, b) as Row[];
-    const refs: SaleRef[] = this.inPeriod(
+    const leave = await this.start(period, signal);
+    try {
+      const [first, last] = this.utcWindow(period);
+      for (let from = first; from < last; ) {
+        const week = addDays(from, 7);
+        const to = week < last ? week : last;
+        const refs = this.saleRefs(period, from, to);
+        for (let i = 0; i < refs.length; i += this.salesPerBatch) {
+          const sales = this.loadSales(refs.slice(i, i + this.salesPerBatch));
+          if (sales.length) yield sales;
+          await nextTurn();
+          signal?.throwIfAborted();
+        }
+        from = to;
+      }
+    } finally {
+      leave();
+    }
+  }
+
+  /** As vendas do período pagas de `from` até antes de `to` (UTC), em ordem, só com o id. */
+  private saleRefs(period: Period, from: string, to: string): SaleRef[] {
+    const refs = (mesa: boolean, sql: string): SaleRef[] =>
+      (this.db.prepare(sql).all(from, to) as Row[]).map((r) => ({ mesa, id: r.id, closed_at: r.closed_at }));
+    return this.inPeriod(
       [
-        ...bills.map((r) => ({ mesa: true, id: r.id as number, closed_at: r.closed_at as string })),
-        ...orders.map((r) => ({ mesa: false, id: r.id as number, closed_at: r.closed_at as string })),
+        ...refs(true, "SELECT id, closed_at FROM table_bills WHERE status = 'paga' AND closed_at >= ? AND closed_at < ?"),
+        ...refs(false, "SELECT id, closed_at FROM orders WHERE status = 'fechado' AND type != 'mesa' AND closed_at >= ? AND closed_at < ?"),
       ],
       "closed_at",
       period,
     ).sort((x, y) => (x.closed_at < y.closed_at ? -1 : x.closed_at > y.closed_at ? 1 : 0));
-    for (let i = 0; i < refs.length; i += this.salesPerBatch) {
-      if (i > 0) await nextTurn();
-      signal?.throwIfAborted();
-      const sales = this.loadSales(refs.slice(i, i + this.salesPerBatch));
-      if (sales.length) yield sales;
-    }
   }
 
   private loadSales(refs: SaleRef[]): Sale[] {
@@ -718,14 +757,19 @@ export class ReportsService {
     const [a, b] = this.utcWindow(period);
     const [insideFrom, insideTo] = this.insideWindow(period);
     const edges = insideFrom < insideTo ? [[a, insideFrom], [insideTo, b]] : [[a, b]];
-    for (const [x, y] of edges) add(this.inPeriod(rows.all(x!, y!) as Row[], "created_at", period));
-    for (let start = insideFrom; start < insideTo; ) {
-      await nextTurn();
-      signal?.throwIfAborted();
-      const month = addDays(start.slice(0, 10), 31) + "T99";
-      const end = month < insideTo ? month : insideTo;
-      add(sum.all(start, end) as Row[]);
-      start = end;
+    const leave = await this.start(period, signal);
+    try {
+      for (const [x, y] of edges) add(this.inPeriod(rows.all(x!, y!) as Row[], "created_at", period));
+      for (let start = insideFrom; start < insideTo; ) {
+        await nextTurn();
+        signal?.throwIfAborted();
+        const month = addDays(start.slice(0, 10), 31) + "T99";
+        const end = month < insideTo ? month : insideTo;
+        add(sum.all(start, end) as Row[]);
+        start = end;
+      }
+    } finally {
+      leave();
     }
     const names = new Map((this.db.prepare("SELECT id, name, unit FROM ingredients").all() as Row[]).map((i) => [i.id as number, i]));
     return [...totals.entries()]
