@@ -10,6 +10,8 @@ import type { Role } from "./api/types";
 import { OrdersPage } from "./pages/orders/OrdersPage";
 import { CheckoutPage } from "./pages/checkout/CheckoutPage";
 import { CatalogPage } from "./pages/CatalogPage";
+import { OnlineCheckoutPage } from "./pages/online/OnlineCheckoutPage";
+import { TrackOrderPage } from "./pages/online/TrackOrderPage";
 import { TableOrderPage } from "./pages/TableOrderPage";
 import { KitchenPage } from "./pages/kitchen/KitchenPage";
 import { TablesPage } from "./pages/tables/TablesPage";
@@ -26,6 +28,8 @@ export function App() {
       <Route path="/" element={<CatalogPage />} />
       {/* QR code da mesa: o cliente pede sem login (o garçom confirma). */}
       <Route path="/mesa/:token" element={<TableOrderPage />} />
+      <Route path="/pedido" element={<OnlineCheckoutPage />} />
+      <Route path="/pedido/:code" element={<TrackOrderPage />} />
       {/* Aviso de privacidade (LGPD), aberto a todos. */}
       <Route path="/privacidade" element={<PrivacyNoticePage />} />
       <Route path="/login" element={<LoginPage />} />

@@ -57,7 +57,66 @@ export interface OrderTotals {
   serviceFeeCents: number;
   deliveryFeeCents: number;
   discountCents: number;
+  /** Gorjeta do pedido online (entra no total). */
+  tipCents: number;
   totalCents: number;
+}
+
+export type PaymentPreference = "pix" | "dinheiro" | "cartao";
+
+/** Pedido feito pelo cardápio online (delivery/retirada). */
+export interface OnlineOrderInfo {
+  paymentPreference: PaymentPreference | null;
+  changeForCents: number | null;
+  couponCode: string | null;
+}
+
+/** GET /public/online e /online/settings. */
+export interface OnlineSettings {
+  active: boolean;
+  deliveryEnabled: boolean;
+  pickupEnabled: boolean;
+  deliveryFeeCents: number;
+  minOrderCents: number;
+}
+
+export interface OnlineQuote {
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  discountCents: number;
+  tipCents: number;
+  totalCents: number;
+  minOrderCents: number;
+  coupon: { code: string; label: string } | null;
+}
+
+/** O que o cliente vê ao acompanhar o pedido online. */
+export interface OnlineOrder {
+  id: number;
+  status: CustomerOrderStatus;
+  type: "delivery" | "retirada";
+  items: { name: string; quantity: number; choices: string[]; notes: string | null }[];
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  discountCents: number;
+  tipCents: number;
+  totalCents: number;
+  paymentPreference: PaymentPreference | null;
+  changeForCents: number | null;
+  createdAt: string;
+  trackingCode?: string;
+}
+
+export interface Coupon {
+  id: number;
+  code: string;
+  kind: "percent" | "fixed";
+  value: number;
+  minOrderCents: number;
+  validUntil: string | null;
+  maxUses: number | null;
+  uses: number;
+  active: boolean;
 }
 
 export interface Order {
@@ -75,6 +134,8 @@ export interface Order {
   source: "equipe" | "cliente";
   items: OrderItem[];
   totals: OrderTotals;
+  /** Pedido do cardápio online; null nos outros. */
+  online: OnlineOrderInfo | null;
   createdAt: string;
   closedAt?: string | null;
   cancelReason?: string | null;
@@ -485,6 +546,7 @@ export interface RetentionResult {
   failed: number;
   auditPurged: number;
   sessionsPurged: number;
+  onlineOrdersCleared: number;
   /** A trava segurou a rodada (nada foi feito); rode de novo com { force: true } se estiver certo. */
   blocked: { reason: "relogio" | "salto" | "volume" | "trilha"; message: string; candidates: number; activeCustomers: number } | null;
 }
@@ -524,6 +586,8 @@ export const AUDIT_ACTIONS = {
   "privacidade.contato": "Contato de privacidade alterado",
   "recebivel.cancelar": "Conta a receber cancelada",
   "pagavel.pagar": "Conta a pagar quitada",
+  "pedido_online.config": "Pedido online: configuração",
+  "cupom.salvar": "Cupom salvo",
   "pagavel.cancelar": "Conta a pagar cancelada",
   "produto.preco": "Preço de produto alterado",
   "produto.receita": "Ficha técnica alterada",

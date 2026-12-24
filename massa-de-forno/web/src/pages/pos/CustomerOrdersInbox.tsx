@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { BellRing, Send, X } from "lucide-react";
+import { BellRing, Bike, Phone, Send, ShoppingBag, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { Order, RestaurantTable } from "../../api/types";
 import { Modal } from "../../components/Modal";
 import { money, since } from "../../lib/format";
+import { PAYMENT_LABEL } from "../online/online";
 
-const REASONS = ["Pedido repetido", "Ninguém na mesa", "Item em falta", "Cliente desistiu"];
+const REASONS = ["Pedido repetido", "Ninguém na mesa", "Item em falta", "Cliente desistiu", "Fora da área de entrega"];
 
 /** Pedido do QR code que ainda espera o garçom (nenhum item enviado à cozinha). */
 export function isWaitingCustomerOrder(o: Order) {
@@ -31,6 +32,8 @@ export function CustomerOrdersInbox(props: {
 
   if (!waiting.length) return null;
   const tableNumber = (o: Order) => props.tables.find((t) => t.id === o.tableId)?.number ?? "?";
+  /** "Mesa 3", "Delivery" ou "Retirada" (pedido do site). */
+  const where = (o: Order) => (o.type === "mesa" ? `Mesa ${tableNumber(o)}` : o.type === "delivery" ? "Delivery" : "Retirada");
 
   async function act(o: Order, fn: () => Promise<unknown>, message: string) {
     setBusy(o.id);
@@ -47,10 +50,10 @@ export function CustomerOrdersInbox(props: {
   }
 
   return (
-    <section className="card inbox" aria-label="Pedidos do QR code para confirmar">
+    <section className="card inbox" aria-label="Pedidos dos clientes para confirmar">
       <header className="inbox__head">
         <BellRing size={18} aria-hidden />
-        <h2>Pedidos dos clientes (QR code)</h2>
+        <h2>Pedidos dos clientes (QR da mesa e site)</h2>
         <span className="chip chip--warn">{waiting.length} para confirmar</span>
       </header>
       {error && (
@@ -62,8 +65,10 @@ export function CustomerOrdersInbox(props: {
         {waiting.map((o) => (
           <li key={o.id} className="inbox__order">
             <div className="inbox__top">
-              <strong>
-                Mesa {tableNumber(o)} · #{o.id}
+              <strong className="inbox__where">
+                {o.type === "delivery" && <Bike size={16} aria-hidden />}
+                {o.type === "balcao" && <ShoppingBag size={16} aria-hidden />}
+                {where(o)} · #{o.id}
               </strong>
               <span className="muted small">
                 {o.customerName ? `${o.customerName} · ` : ""}
@@ -82,6 +87,46 @@ export function CustomerOrdersInbox(props: {
                 ))}
             </ul>
             {o.notes && <p className="muted small">Obs.: {o.notes}</p>}
+            {o.type !== "mesa" && (
+              <dl className="order-detail__info inbox__online">
+                {o.customerPhone && (
+                  <>
+                    <dt>Telefone</dt>
+                    <dd>
+                      <a href={`tel:${o.customerPhone}`}>
+                        <Phone size={12} aria-hidden /> {o.customerPhone}
+                      </a>
+                    </dd>
+                  </>
+                )}
+                {o.deliveryAddress && (
+                  <>
+                    <dt>Endereço</dt>
+                    <dd>{o.deliveryAddress}</dd>
+                  </>
+                )}
+                {o.online?.paymentPreference && (
+                  <>
+                    <dt>Paga com</dt>
+                    <dd>
+                      {PAYMENT_LABEL[o.online.paymentPreference]}
+                      {o.online.changeForCents ? ` · troco para ${money(o.online.changeForCents)}` : ""}
+                    </dd>
+                  </>
+                )}
+                {(o.totals.deliveryFeeCents > 0 || o.totals.discountCents > 0 || o.totals.tipCents > 0) && (
+                  <>
+                    <dt>Valores</dt>
+                    <dd>
+                      itens {money(o.totals.subtotalCents)}
+                      {o.totals.deliveryFeeCents > 0 && ` · entrega ${money(o.totals.deliveryFeeCents)}`}
+                      {o.totals.discountCents > 0 && ` · desconto −${money(o.totals.discountCents)}${o.online?.couponCode ? ` (${o.online.couponCode})` : ""}`}
+                      {o.totals.tipCents > 0 && ` · gorjeta ${money(o.totals.tipCents)}`}
+                    </dd>
+                  </>
+                )}
+              </dl>
+            )}
             <div className="inbox__actions">
               <strong>{money(o.totals.totalCents)}</strong>
               <button
@@ -100,10 +145,10 @@ export function CustomerOrdersInbox(props: {
                 className="btn btn--small btn--primary"
                 disabled={busy !== null}
                 onClick={() =>
-                  void act(o, () => api(`/orders/${o.id}/send`, { method: "POST" }), `Pedido #${o.id} (mesa ${tableNumber(o)}) enviado para a cozinha.`)
+                  void act(o, () => api(`/orders/${o.id}/send`, { method: "POST" }), `Pedido #${o.id} (${where(o).toLowerCase()}) enviado para a cozinha.`)
                 }
               >
-                <Send size={14} aria-hidden /> {busy === o.id ? "Enviando…" : "Enviar para a cozinha"}
+                <Send size={14} aria-hidden /> {busy === o.id ? "Enviando…" : o.type === "mesa" ? "Enviar para a cozinha" : "Aceitar e enviar à cozinha"}
               </button>
             </div>
           </li>
@@ -120,11 +165,14 @@ export function CustomerOrdersInbox(props: {
               void act(
                 o,
                 () => api(`/orders/${o.id}/reject`, { method: "POST", body: { reason: reason.trim() } }),
-                `Pedido #${o.id} (mesa ${tableNumber(o)}) recusado.`,
+                `Pedido #${o.id} (${where(o).toLowerCase()}) recusado.`,
               );
             }}
           >
-            <p className="muted">O cliente vê no celular que o pedido foi recusado. Nada vai para a cozinha.</p>
+            <p className="muted">
+              O cliente vê no celular que o pedido foi recusado. Nada vai para a cozinha.
+              {rejecting.type !== "mesa" && " Se puder, avise pelo telefone."}
+            </p>
             <div className="chips-scroll" role="group" aria-label="Motivos comuns">
               {REASONS.map((r) => (
                 <button key={r} type="button" className="cat-tab" aria-pressed={reason === r} onClick={() => setReason(r)}>

@@ -15,6 +15,7 @@ interface SummaryReport {
     feesCents: number;
     netRevenueCents: number;
     averageTicketCents: number;
+    tipsCents: number;
     byPaymentMethod: Record<string, number>;
     byChannel: Record<string, { sales: number; revenueCents: number }>;
   };
@@ -56,7 +57,7 @@ export function OverviewTab({ range }: { range: Range }) {
       {s && f && (
         <>
           <div className="finance-summary">
-            <Stat label="Faturamento" value={money(s.revenueCents)} hint={`líquido ${money(s.netRevenueCents)} (taxas ${money(s.feesCents)})`} />
+            <Stat label="Faturamento" value={money(s.revenueCents)} hint={`líquido ${money(s.netRevenueCents)} (taxas ${money(s.feesCents)})${s.tipsCents ? ` · gorjetas à parte ${money(s.tipsCents)}` : ""}`} />
             <Stat label="Vendas" value={String(s.closedSales)} hint={s.canceledOrders ? `${s.canceledOrders} pedidos cancelados` : "nenhum cancelado"} />
             <Stat label="Ticket médio" value={money(s.averageTicketCents)} hint="por conta de mesa ou pedido" />
             <Stat

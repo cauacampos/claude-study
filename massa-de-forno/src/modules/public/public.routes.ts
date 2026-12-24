@@ -5,6 +5,7 @@ import type { ProductsService } from "../products/products.service.js";
 import type { TablesService } from "../tables/tables.service.js";
 import type { OrdersService } from "../orders/orders.service.js";
 import type { PrivacyService } from "../privacy/privacy.service.js";
+import { CouponError, type OnlineOrdersService } from "../online/online.service.js";
 import { RateLimiter, clientIp, rateLimit, tooMany } from "../../http/rate-limit.js";
 
 /**
@@ -21,6 +22,14 @@ export const PUBLIC_TABLE_LIMIT = { limit: 120, windowMs: 60_000 };
 export const PUBLIC_ORDER_LIMIT = { limit: 10, windowMs: 60_000 };
 /** Cardápio: limite folgado, só contra abuso. */
 export const PUBLIC_MENU_LIMIT = { limit: 300, windowMs: 60_000 };
+/** Pedido online (delivery/retirada) por IP: poucos por janela (o serviço ainda limita os que esperam). */
+export const PUBLIC_ONLINE_ORDER_LIMIT = { limit: 5, windowMs: 10 * 60_000 };
+/** Orçamento do carrinho (taxa, cupom, total) por IP. */
+export const PUBLIC_QUOTE_LIMIT = { limit: 60, windowMs: 60_000 };
+/** Cupons inválidos por IP: segura quem tenta adivinhar códigos (passou, 429 até a janela acabar). */
+export const PUBLIC_COUPON_FAIL_LIMIT = { limit: 10, windowMs: 10 * 60_000 };
+/** Códigos de acompanhamento inválidos por IP. */
+export const PUBLIC_TRACK_FAIL_LIMIT = { limit: 30, windowMs: 60_000 };
 
 const INVALID_QR = "QR code inválido ou mesa fora de uso";
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
@@ -34,6 +43,7 @@ export function publicRoutes(deps: {
   tables: TablesService;
   orders: OrdersService;
   privacy: PrivacyService;
+  online: OnlineOrdersService;
 }): Router {
   const r = Router();
   const wait = "Muitas requisições deste aparelho. Aguarde um minuto e tente de novo.";
@@ -89,6 +99,62 @@ export function publicRoutes(deps: {
     res.locals.qrToken = parsed.data;
     res.locals.table = table;
     next();
+  });
+
+  // --- Pedido online pelo cardápio (delivery/retirada), sem conta nem cadastro ---------------
+  const couponFails = new RateLimiter(PUBLIC_COUPON_FAIL_LIMIT);
+  const trackFails = new RateLimiter(PUBLIC_TRACK_FAIL_LIMIT);
+  const quoteLimit = rateLimit({
+    ...PUBLIC_QUOTE_LIMIT,
+    key: (req) => clientIp(req),
+    message: wait,
+  });
+  const onlineOrderLimit = rateLimit({
+    ...PUBLIC_ONLINE_ORDER_LIMIT,
+    key: (req) => clientIp(req),
+    message: "Muitos pedidos seguidos deste aparelho. Aguarde alguns minutos ou ligue para a loja.",
+  });
+  /** Bloqueado por cupons errados? Erro de cupom conta mais um. */
+  const withCoupon = <T>(req: import("express").Request, fn: () => T): T => {
+    const ip = clientIp(req);
+    const hasCoupon = typeof req.body?.couponCode === "string" && req.body.couponCode.trim() !== "";
+    if (hasCoupon) {
+      const blocked = couponFails.peek(ip);
+      if (blocked > 0) tooMany("Muitos cupons inválidos. Aguarde alguns minutos e tente de novo.", blocked);
+    }
+    try {
+      return fn();
+    } catch (err) {
+      if (err instanceof CouponError) couponFails.hit(ip);
+      throw err;
+    }
+  };
+  r.use("/online", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  r.get("/online", menuLimit, (_req, res) => {
+    res.json(deps.online.publicInfo());
+  });
+  r.post("/online/quote", quoteLimit, (req, res) => {
+    res.json(withCoupon(req, () => deps.online.quote(req.body ?? {})));
+  });
+  r.post("/online/orders", onlineOrderLimit, (req, res) => {
+    res.status(201).json(withCoupon(req, () => deps.online.create(req.body ?? {})));
+  });
+  // Acompanhar: GET /public/online/orders/<código secreto>
+  r.get("/online/orders/:code", (req, res) => {
+    const ip = clientIp(req);
+    const blocked = trackFails.peek(ip);
+    if (blocked > 0) tooMany(wait, blocked);
+    const parsed = tokenSchema.safeParse(req.params.code);
+    try {
+      if (!parsed.success) throw new AppError("Pedido não encontrado", 404);
+      res.json(deps.online.track(parsed.data));
+    } catch (err) {
+      if (err instanceof AppError && err.status === 404) trackFails.hit(ip);
+      throw err;
+    }
   });
 
   r.get("/menu", menuLimit, (_req, res) => {

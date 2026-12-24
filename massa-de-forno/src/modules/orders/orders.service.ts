@@ -19,6 +19,12 @@ import {
 // ---------------------------------------------------------------------------
 // Regras de status
 // ---------------------------------------------------------------------------
+
+/** Desconto de um cupom sobre os itens: % arredondado ou valor fixo (até o valor dos itens). */
+export function couponDiscountCents(kind: "percent" | "fixed", value: number, subtotalCents: number): number {
+  return kind === "percent" ? Math.round((subtotalCents * value) / 100) : Math.min(value, subtotalCents);
+}
+
 export const ORDER_TYPES = ["mesa", "balcao", "delivery"] as const;
 export const ORDER_STATUSES = ["aberto", "em_preparo", "pronto", "entregue", "fechado", "cancelado"] as const;
 export type OrderType = (typeof ORDER_TYPES)[number];
@@ -270,7 +276,17 @@ export interface OrderTotals {
   serviceFeeCents: number;
   deliveryFeeCents: number;
   discountCents: number;
+  /** Gorjeta (pedido online); entra no total a pagar. */
+  tipCents: number;
   totalCents: number;
+}
+
+/** Dados do pedido online (cardápio): como o cliente quer pagar e o cupom usado. */
+export interface OnlineOrderInfo {
+  paymentPreference: "pix" | "dinheiro" | "cartao" | null;
+  /** Dinheiro: troco para quanto. */
+  changeForCents: number | null;
+  couponCode: string | null;
 }
 
 export interface Order {
@@ -295,6 +311,8 @@ export interface Order {
   /** Itens de primeiro nível; combos trazem as escolhas em `children`. */
   items: OrderItem[];
   totals: OrderTotals;
+  /** Pedido feito pelo cardápio online (delivery/retirada); null nos outros. */
+  online: OnlineOrderInfo | null;
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
@@ -556,7 +574,8 @@ export class OrdersService {
       this.db
         .prepare(
           `UPDATE orders SET tab_id = ?, customer_id = ?, customer_name = ?, customer_phone = ?, delivery_address = ?,
-                             delivery_fee_cents = ?, service_fee_percent = ?, discount_cents = ?, notes = ?, updated_at = ?
+                             delivery_fee_cents = ?, service_fee_percent = ?, discount_cents = ?, notes = ?, updated_at = ?,
+                             coupon_id = CASE WHEN ? THEN NULL ELSE coupon_id END
            WHERE id = ?`,
         )
         .run(
@@ -570,6 +589,7 @@ export class OrdersService {
           d.discountCents ?? o.totals.discountCents,
           d.notes === undefined ? o.notes : d.notes,
           nowIso(),
+          d.discountCents !== undefined ? 1 : 0, // desconto à mão substitui o cupom
           id,
         );
       this.recordDiscount(id, o.totals.discountCents, d.discountCents, viewer?.id ?? null);
@@ -739,11 +759,13 @@ export class OrdersService {
         throw new AppError("Pedido sem itens não pode ser fechado; cancele-o");
       }
       if (d.discountCents !== undefined) {
-        this.db.prepare("UPDATE orders SET discount_cents = ? WHERE id = ?").run(d.discountCents, orderId);
+        // Desconto à mão substitui o cupom (se havia).
+        this.db.prepare("UPDATE orders SET discount_cents = ?, coupon_id = NULL WHERE id = ?").run(d.discountCents, orderId);
         this.recordDiscount(orderId, o.totals.discountCents, d.discountCents, actorId);
         o = this.get(orderId);
       }
-      if (o.totals.totalCents < 0) throw new AppError("Desconto maior que o valor do pedido");
+      // A gorjeta é da equipe: não pode "cobrir" um desconto maior que itens + taxas.
+      if (o.totals.totalCents - o.totals.tipCents < 0) throw new AppError("Desconto maior que o valor do pedido");
 
       this.deps.receivables.assertPayments(d.payments, o.totals.totalCents, o.customerName);
 
@@ -766,7 +788,12 @@ export class OrdersService {
         }),
       );
       // Fidelidade: compra paga de cliente cadastrado ganha carimbo
-      const reward = this.deps.loyalty.registerSale({ customerId: o.customerId, orderId, totalCents: o.totals.totalCents });
+      const reward = this.deps.loyalty.registerSale({
+        customerId: o.customerId,
+        orderId,
+        // Gorjeta não conta para a compra mínima do carimbo.
+        totalCents: o.totals.totalCents - o.totals.tipCents,
+      });
       return { order: this.get(orderId), receivables, loyaltyReward: reward };
     });
   }
@@ -1177,7 +1204,34 @@ export class OrdersService {
    * dos itens). Pedido fechado/cancelado não muda. Se todos os itens foram
    * cancelados, o pedido também é cancelado.
    */
+  /**
+   * Pedido do site com cupom: o desconto acompanha os itens (a equipe tirou ou pôs item).
+   * Abaixo do mínimo do cupom, o cupom sai do pedido. Desconto dado pela gestão à mão tira o
+   * cupom do pedido (ver `update`/`close`), então não é sobrescrito aqui.
+   */
+  private reapplyCoupon(orderId: number): void {
+    const c = this.db
+      .prepare(
+        `SELECT c.kind, c.value, c.min_order_cents FROM orders o JOIN coupons c ON c.id = o.coupon_id
+         WHERE o.id = ? AND o.status NOT IN ('fechado','cancelado')`,
+      )
+      .get(orderId) as Row | undefined;
+    if (!c) return;
+    const { subtotal } = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(quantity * unit_price_cents), 0) AS subtotal FROM order_items
+         WHERE order_id = ? AND parent_item_id IS NULL AND status != 'cancelado'`,
+      )
+      .get(orderId) as { subtotal: number };
+    if (subtotal < c.min_order_cents) {
+      this.db.prepare("UPDATE orders SET coupon_id = NULL, discount_cents = 0 WHERE id = ?").run(orderId);
+    } else {
+      this.db.prepare("UPDATE orders SET discount_cents = ? WHERE id = ?").run(couponDiscountCents(c.kind, c.value, subtotal), orderId);
+    }
+  }
+
   private recalcStatus(orderId: number): void {
+    this.reapplyCoupon(orderId);
     const parents = this.db
       .prepare("SELECT DISTINCT parent_item_id AS id FROM order_items WHERE order_id = ? AND parent_item_id IS NOT NULL")
       .all(orderId) as Row[];
@@ -1264,8 +1318,18 @@ export class OrdersService {
       serviceFeeCents,
       deliveryFeeCents: r.delivery_fee_cents,
       discountCents: r.discount_cents,
-      totalCents: subtotalCents + serviceFeeCents + r.delivery_fee_cents - r.discount_cents,
+      tipCents: r.tip_cents ?? 0,
+      totalCents: subtotalCents + serviceFeeCents + r.delivery_fee_cents - r.discount_cents + (r.tip_cents ?? 0),
     };
+    const online: OnlineOrderInfo | null = r.source === "cliente" && r.type !== "mesa"
+      ? {
+          paymentPreference: r.payment_preference,
+          changeForCents: r.change_for_cents,
+          couponCode: r.coupon_id
+            ? ((this.db.prepare("SELECT code FROM coupons WHERE id = ?").get(r.coupon_id) as { code: string } | undefined)?.code ?? null)
+            : null,
+        }
+      : null;
     return {
       id: r.id,
       type: r.type,
@@ -1287,6 +1351,7 @@ export class OrdersService {
         : null,
       items,
       totals,
+      online,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       closedAt: r.closed_at,

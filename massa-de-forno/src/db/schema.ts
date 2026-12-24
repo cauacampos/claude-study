@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -82,6 +82,32 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
 
 -- Configurações simples (chave/valor). Ex.: privacy_contact (contato do aviso de privacidade).
+-- Pedido online pelo cardápio (sem login): liga/desliga, entrega e retirada, taxa fixa e mínimo.
+CREATE TABLE IF NOT EXISTS online_order_settings (
+  id                 INTEGER PRIMARY KEY CHECK (id = 1),
+  active             INTEGER NOT NULL DEFAULT 1,
+  delivery_enabled   INTEGER NOT NULL DEFAULT 1,
+  pickup_enabled     INTEGER NOT NULL DEFAULT 1,
+  delivery_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (delivery_fee_cents >= 0),
+  min_order_cents    INTEGER NOT NULL DEFAULT 0 CHECK (min_order_cents >= 0),
+  updated_at         TEXT    NOT NULL
+);
+INSERT OR IGNORE INTO online_order_settings (id, updated_at) VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+
+-- Cupons de desconto do pedido online. Usos = pedidos não cancelados com o cupom.
+CREATE TABLE IF NOT EXISTS coupons (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  code            TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  kind            TEXT    NOT NULL CHECK (kind IN ('percent','fixed')),
+  value           INTEGER NOT NULL CHECK (value > 0), -- % (1 a 100) ou centavos
+  min_order_cents INTEGER NOT NULL DEFAULT 0 CHECK (min_order_cents >= 0),
+  valid_until     TEXT,    -- YYYY-MM-DD (inclusive); null = sem validade
+  max_uses        INTEGER CHECK (max_uses > 0),
+  active          INTEGER NOT NULL DEFAULT 1,
+  created_at      TEXT    NOT NULL,
+  updated_at      TEXT    NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS app_settings (
   key         TEXT PRIMARY KEY,
   value       TEXT,
@@ -277,8 +303,16 @@ CREATE TABLE IF NOT EXISTS orders (
   discount_cents       INTEGER NOT NULL DEFAULT 0,
   notes                TEXT,
   cancel_reason        TEXT,
-  -- 'cliente' = feito pelo QR code da mesa; espera o garçom confirmar (enviar à cozinha).
+  -- 'cliente' = feito pelo cliente (QR code da mesa ou cardápio online); espera a equipe
+  -- confirmar (enviar à cozinha).
   source               TEXT    NOT NULL DEFAULT 'equipe' CHECK (source IN ('equipe','cliente')),
+  -- Pedido online (cardápio, delivery/retirada): gorjeta, cupom, como o cliente quer pagar na
+  -- entrega/retirada, troco e o código secreto para ele acompanhar o pedido sem conta.
+  tip_cents            INTEGER NOT NULL DEFAULT 0 CHECK (tip_cents >= 0),
+  coupon_id            INTEGER REFERENCES coupons(id),
+  payment_preference   TEXT CHECK (payment_preference IN ('pix','dinheiro','cartao')),
+  change_for_cents     INTEGER CHECK (change_for_cents > 0),
+  tracking_code        TEXT UNIQUE,
   created_by           INTEGER REFERENCES users(id), -- garçom/usuário que lançou o pedido
   created_at           TEXT    NOT NULL,
   updated_at           TEXT    NOT NULL,

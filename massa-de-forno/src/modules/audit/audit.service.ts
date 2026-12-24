@@ -47,6 +47,8 @@ export const AUDIT_ACTIONS = [
   "pagamento.forma",
   "fidelidade.config",
   "mesa.qr",
+  "pedido_online.config",
+  "cupom.salvar",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -65,7 +67,8 @@ export type AuditEntity =
   | "insumo"
   | "forma_pagamento"
   | "fidelidade"
-  | "mesa";
+  | "mesa"
+  | "cupom";
 
 export interface AuditEntry {
   id: number;

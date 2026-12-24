@@ -51,7 +51,10 @@ interface Sale {
   serviceFeeCents: number;
   deliveryFeeCents: number;
   discountCents: number;
+  /** Total da venda sem a gorjeta (gorjeta é da equipe, não é faturamento). */
   totalCents: number;
+  /** Gorjeta paga junto (pedido do site); fica fora do faturamento. */
+  tipCents: number;
   /** Itens cobrados (primeiro nível, sem cancelados). */
   items: OrderItem[];
   /** Itens preparados (escolhas de combo no lugar do combo), para tempos de preparo. */
@@ -75,6 +78,8 @@ export interface Summary {
     netRevenueCents: number;
     /** Faturamento / vendas (na mesa, é o valor médio por conta). */
     averageTicketCents: number;
+    /** Gorjetas pagas junto com os pedidos do site: fora do faturamento, a repassar à equipe. */
+    tipsCents: number;
     byPaymentMethod: Record<string, number>;
     byChannel: Record<string, { sales: number; revenueCents: number }>;
   };
@@ -156,6 +161,8 @@ export class ReportsService {
         feesCents,
         netRevenueCents: revenueCents - feesCents,
         averageTicketCents: sales.length ? Math.round(revenueCents / sales.length) : 0,
+        /** Gorjetas recebidas (fora do faturamento; a repassar à equipe). */
+        tipsCents: sales.reduce((sum, s) => sum + s.tipCents, 0),
         byPaymentMethod,
         byChannel,
       },
@@ -580,6 +587,7 @@ export class ReportsService {
           deliveryFeeCents: 0,
           discountCents: bill.totals.discountCents,
           totalCents: bill.totals.totalCents,
+          tipCents: 0,
           items: orders.flatMap((o) => o.items),
         }),
       );
@@ -587,7 +595,11 @@ export class ReportsService {
     for (const r of orders) {
       const o = this.deps.orders.get(r.id);
       sales.push(
-        this.toSale(o.type as "balcao" | "delivery", o.id, r.closed_at, o.createdBy, { ...o.totals, items: o.items }),
+        this.toSale(o.type as "balcao" | "delivery", o.id, r.closed_at, o.createdBy, {
+          ...o.totals,
+          totalCents: o.totals.totalCents - o.totals.tipCents,
+          items: o.items,
+        }),
       );
     }
     return sales.sort((x, y) => x.closedAt.localeCompare(y.closedAt));

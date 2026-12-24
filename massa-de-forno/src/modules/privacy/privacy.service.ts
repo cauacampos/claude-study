@@ -9,6 +9,11 @@ import type { UsersService } from "../users/users.service.js";
 
 /** Cliente sem compra há mais que isto (ou, se nunca comprou, cadastrado há mais) é anonimizado. */
 export const CUSTOMER_RETENTION_DAYS = 365;
+/**
+ * Pedido online (cardápio, sem cadastro): nome, telefone e endereço só servem para entregar e
+ * resolver reclamações. Encerrado há mais que isto, a retenção apaga esses dados (a venda fica).
+ */
+export const ONLINE_ORDER_RETENTION_DAYS = 90;
 /** A retenção roda ao subir a API e depois a cada 24 h (ver server.ts). */
 export const RETENTION_INTERVAL_MS = 24 * 3600_000;
 
@@ -69,6 +74,8 @@ export interface RetentionResult {
   failed: number;
   auditPurged: number;
   sessionsPurged: number;
+  /** Pedidos online encerrados que tiveram nome, telefone e endereço apagados. */
+  onlineOrdersCleared: number;
   /**
    * A trava segurou a rodada (nada foi feito). Na execução manual, o dono manda `{ force: true }`
    * para rodar mesmo assim. `candidates` = os que seriam de fato anonimizados (sem bloqueio);
@@ -143,6 +150,46 @@ export class PrivacyService {
   }
 
   /**
+   * Pedidos do site (delivery/retirada) terminados antes de `cutoff` (ou criados antes dele e
+   * nunca terminados: pedido falso nunca recusado, entregue e nunca pago): tira nome, telefone,
+   * endereço, observações e motivos de cancelamento (do pedido e dos itens, texto livre), troco
+   * e o código de acompanhamento, e o nome que foi copiado para a conta a receber. Pedido, valores e venda ficam. Devolve quantos
+   * pedidos foram limpos. Roda dentro da transação de quem chama.
+   */
+  private clearOnlineOrders(cutoff: string): number {
+    const ids = (
+      this.db
+        .prepare(
+          `SELECT id FROM orders
+           WHERE source = 'cliente' AND type != 'mesa'
+             AND ((status IN ('fechado','cancelado') AND COALESCE(closed_at, updated_at) < ?) OR created_at < ?)
+             AND (customer_name IS NOT NULL OR customer_phone IS NOT NULL OR delivery_address IS NOT NULL
+                  OR tracking_code IS NOT NULL OR notes IS NOT NULL OR COALESCE(cancel_reason, '(removido)') != '(removido)'
+                  OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = orders.id
+                             AND (i.notes IS NOT NULL OR COALESCE(i.cancel_reason, '(removido)') != '(removido)'))
+                  OR EXISTS (SELECT 1 FROM receivables r WHERE r.order_id = orders.id AND r.customer_name IS NOT NULL))`,
+        )
+        .all(cutoff, cutoff) as { id: number }[]
+    ).map((r) => r.id);
+    const clearOrder = this.db.prepare(
+      `UPDATE orders SET customer_name = NULL, customer_phone = NULL, delivery_address = NULL, notes = NULL,
+         cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE '(removido)' END,
+         tracking_code = NULL, change_for_cents = NULL WHERE id = ?`,
+    );
+    const clearItems = this.db.prepare(
+      `UPDATE order_items SET notes = NULL,
+         cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE '(removido)' END WHERE order_id = ?`,
+    );
+    const clearReceivables = this.db.prepare("UPDATE receivables SET customer_name = NULL WHERE order_id = ?");
+    for (const id of ids) {
+      clearOrder.run(id);
+      clearItems.run(id);
+      clearReceivables.run(id);
+    }
+    return ids.length;
+  }
+
+  /**
    * Retenção: anonimiza os clientes sem compra há mais de CUSTOMER_RETENTION_DAYS dias (pula
    * quem tem conta em aberto que exige cliente identificado ou pedido/conta em andamento), apaga
    * a trilha de auditoria com mais de AUDIT_RETENTION_DAYS dias e as sessões de login vencidas.
@@ -174,7 +221,7 @@ export class PrivacyService {
     const candidates = this.deps.customers.retentionCandidates(cutoff);
     const eligible = candidates.filter((id) => !this.deps.customers.anonymizeBlocker(id)).length;
     const activeCustomers = this.deps.customers.notAnonymizedCount();
-    const empty = { ranAt, cutoff, anonymized: 0, skipped: 0, failed: 0, auditPurged: 0, sessionsPurged: 0 };
+    const empty = { ranAt, cutoff, anonymized: 0, skipped: 0, failed: 0, auditPurged: 0, sessionsPurged: 0, onlineOrdersCleared: 0 };
 
     if (!force) {
       const blocked = this.guard(ranAt, nowMs, auditCutoff, eligible, activeCustomers);
@@ -192,9 +239,11 @@ export class PrivacyService {
     }
 
     // Faxina primeiro: os registros desta rodada não podem cair no corte da trilha.
-    const { auditPurged, sessionsPurged } = transaction(this.db, () => ({
+    const onlineCutoff = new Date(nowMs - ONLINE_ORDER_RETENTION_DAYS * DAY_MS).toISOString();
+    const { auditPurged, sessionsPurged, onlineOrdersCleared } = transaction(this.db, () => ({
       auditPurged: this.deps.audit.purgeOlderThan(auditCutoff),
       sessionsPurged: this.deps.users.purgeExpiredSessions(ranAt),
+      onlineOrdersCleared: this.clearOnlineOrders(onlineCutoff),
     }));
     let anonymized = 0;
     let skipped = 0;
@@ -216,10 +265,10 @@ export class PrivacyService {
         userId: actor?.id,
         action: "retencao.executar",
         entity: "sistema",
-        details: { anonymized, skipped, failed, auditPurged, automatic: actor === null, ...(force ? { forced: true } : {}) },
+        details: { anonymized, skipped, failed, auditPurged, onlineOrdersCleared, automatic: actor === null, ...(force ? { forced: true } : {}) },
         at: ranAt,
       });
-      return { ranAt, cutoff, anonymized, skipped, failed, auditPurged, sessionsPurged, blocked: null };
+      return { ranAt, cutoff, anonymized, skipped, failed, auditPurged, sessionsPurged, onlineOrdersCleared, blocked: null };
     });
   }
 

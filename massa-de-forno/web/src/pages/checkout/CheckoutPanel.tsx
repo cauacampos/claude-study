@@ -94,7 +94,8 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
     discount !== null &&
     (bill
       ? whole && bill.totals.totalCents + bill.totals.discountCents - discount < bill.totals.paidCents
-      : discount > order!.totals.totalCents + order!.totals.discountCents);
+      : // A gorjeta é da equipe: o desconto não pode passar de itens + taxas.
+        discount > order!.totals.totalCents + order!.totals.discountCents - order!.totals.tipCents);
 
   // O que o botão principal faz.
   type Action = { label: string; run: () => Promise<void> } | { label: string; blocked: true };
@@ -379,6 +380,12 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
               <div>
                 <dt>Desconto</dt>
                 <dd>− {money(discount ?? 0)}</dd>
+              </div>
+            )}
+            {order && order.totals.tipCents > 0 && (
+              <div>
+                <dt>Gorjeta</dt>
+                <dd>{money(order.totals.tipCents)}</dd>
               </div>
             )}
             {bill && bill.totals.paidCents > 0 && (

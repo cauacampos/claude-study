@@ -21,6 +21,7 @@ import { cashRoutes } from "./modules/cash/cash.routes.js";
 import { recurringPayablesRoutes } from "./modules/payables/recurring.routes.js";
 import { loyaltyRoutes } from "./modules/loyalty/loyalty.routes.js";
 import { publicRoutes } from "./modules/public/public.routes.js";
+import { onlineRoutes } from "./modules/online/online.routes.js";
 import { auditRoutes } from "./modules/audit/audit.routes.js";
 import { privacyRoutes, settingsRoutes } from "./modules/privacy/privacy.routes.js";
 import { requireAuth } from "./http/auth.js";
@@ -71,6 +72,7 @@ export function createApp(db: Database, opts: { trustProxy?: string; cookieSecur
   app.use("/products", productsRoutes(services.products));
   app.use("/tables", tablesRoutes(services.tables, services.bills));
   app.use("/orders", ordersRoutes(services.orders));
+  app.use("/online", onlineRoutes(services.online));
   app.use("/kitchen", kitchenRoutes(services.orders));
   app.use("/bills", billsRoutes(services.bills));
   app.use("/recurring-payables", recurringPayablesRoutes(services.recurringPayables));

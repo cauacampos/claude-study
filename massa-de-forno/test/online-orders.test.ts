@@ -1,0 +1,279 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { setup } from "./helpers.js";
+import { startApi } from "./http-helpers.js";
+import { addDays, today } from "../src/shared/dates.js";
+import { MAX_WAITING_PER_PHONE } from "../src/modules/online/online.service.js";
+
+const cliente = {
+  customerName: "Ana Teste",
+  customerPhone: "(11) 98888-0000",
+  paymentPreference: "pix" as const,
+};
+
+test("pedido online: delivery com taxa, cupom e gorjeta espera a equipe e não baixa estoque", () => {
+  const { s, lasanha, refrigerante, massa } = setup();
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha-de-teste-123" });
+  s.online.updateSettings({ deliveryFeeCents: 800, minOrderCents: 3000 }, dono);
+  s.online.saveCoupon(null, { code: "bemvindo", kind: "percent", value: 10 }, dono);
+
+  // Orçamento: 2 lasanhas + 1 refri = 107,00; taxa 8,00; 10% = 10,70; gorjeta 5,00
+  const items = [{ productId: lasanha.id, quantity: 2 }, { productId: refrigerante.id }];
+  const q = s.online.quote({ type: "delivery", items, couponCode: "BEMVINDO", tipCents: 500 });
+  assert.deepEqual(
+    { ...q },
+    {
+      subtotalCents: 10700,
+      deliveryFeeCents: 800,
+      discountCents: 1070,
+      tipCents: 500,
+      totalCents: 10930,
+      minOrderCents: 3000,
+      coupon: { code: "BEMVINDO", label: "10% de desconto" },
+    },
+  );
+  // Retirada não tem taxa
+  assert.equal(s.online.quote({ type: "retirada", items }).totalCents, 10700);
+
+  // Delivery exige endereço; troco só em dinheiro e para valor acima do total
+  assert.throws(() => s.online.create({ ...cliente, type: "delivery", items }), /endereço/);
+  assert.throws(
+    () => s.online.create({ ...cliente, type: "delivery", address: "Rua A, 10", items, changeForCents: 20000 }),
+    /Troco só/,
+  );
+  assert.throws(
+    () =>
+      s.online.create({
+        ...cliente,
+        type: "delivery",
+        address: "Rua A, 10",
+        items,
+        paymentPreference: "dinheiro",
+        changeForCents: 5000,
+      }),
+    /troco precisa/,
+  );
+
+  const pedido = s.online.create({
+    ...cliente,
+    type: "delivery",
+    address: "Rua das Flores, 123",
+    addressNotes: "apto 4",
+    items,
+    couponCode: "bemvindo",
+    tipCents: 500,
+    paymentPreference: "dinheiro",
+    changeForCents: 12000,
+  });
+  assert.match(pedido.trackingCode, /^[A-Za-z0-9_-]{24}$/);
+  assert.equal(pedido.status, "aguardando");
+  assert.equal(pedido.totalCents, 10930);
+  assert.equal(pedido.type, "delivery");
+  // A visão do cliente não traz nome, telefone nem endereço
+  assert.ok(!("customerPhone" in pedido) && !("deliveryAddress" in pedido) && !("customerName" in pedido));
+
+  // A equipe vê os dados para entregar e cobrar
+  const o = s.orders.get(pedido.id);
+  assert.equal(o.source, "cliente");
+  assert.equal(o.type, "delivery");
+  assert.equal(o.customerPhone, "11988880000");
+  assert.equal(o.deliveryAddress, "Rua das Flores, 123 - apto 4");
+  assert.deepEqual(o.online, { paymentPreference: "dinheiro", changeForCents: 12000, couponCode: "BEMVINDO" });
+  assert.equal(o.totals.totalCents, 10930);
+  assert.equal(o.totals.tipCents, 500);
+  // Estoque só baixa quando a equipe aceita (envia à cozinha)
+  assert.equal(s.ingredients.get(massa.id).stockQuantity, 10);
+  s.orders.send(pedido.id);
+  assert.equal(s.ingredients.get(massa.id).stockQuantity, 9.6);
+  assert.equal(s.online.track(pedido.trackingCode).status, "na_cozinha");
+
+  // Cupom conta o uso; recusado não conta
+  assert.equal(s.online.listCoupons()[0]!.uses, 1);
+  assert.throws(() => s.online.track("codigo-que-nao-existe-123"), /não encontrado/);
+});
+
+test("pedido online: mínimo, pausa, cupom inválido/esgotado/vencido e limite por telefone", () => {
+  const { s, lasanha, refrigerante } = setup();
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha-de-teste-123" });
+  s.online.updateSettings({ minOrderCents: 3000 }, dono);
+  const refri = [{ productId: refrigerante.id }];
+  const lasanhaItem = [{ productId: lasanha.id }];
+  assert.throws(() => s.online.quote({ type: "retirada", items: refri }), /mínimo é de R\$\s30,00/);
+
+  s.online.saveCoupon(null, { code: "UMAVEZ", kind: "fixed", value: 1000, maxUses: 1 }, dono);
+  s.online.saveCoupon(null, { code: "VELHO", kind: "fixed", value: 1000, validUntil: addDays(today(), -1) }, dono);
+  s.online.saveCoupon(null, { code: "GRANDE", kind: "percent", value: 5, minOrderCents: 10000 }, dono);
+  assert.throws(() => s.online.quote({ type: "retirada", items: lasanhaItem, couponCode: "NADA" }), /inválido ou expirado/);
+  assert.throws(() => s.online.quote({ type: "retirada", items: lasanhaItem, couponCode: "VELHO" }), /inválido ou expirado/);
+  assert.throws(() => s.online.quote({ type: "retirada", items: lasanhaItem, couponCode: "GRANDE" }), /a partir de R\$\s100,00/);
+  assert.throws(() => s.online.saveCoupon(null, { code: "umavez", kind: "fixed", value: 1 }, dono), /Já existe/);
+  assert.throws(() => s.online.saveCoupon(null, { code: "X1", kind: "percent", value: 10 }, dono), /3 a 30/);
+  assert.throws(() => s.online.saveCoupon(null, { code: "MUITO", kind: "percent", value: 150 }, dono), /1 a 100/);
+
+  const primeiro = s.online.create({ ...cliente, type: "retirada", items: lasanhaItem, couponCode: "umavez" });
+  assert.equal(primeiro.discountCents, 1000);
+  assert.throws(() => s.online.create({ ...cliente, type: "retirada", items: lasanhaItem, couponCode: "UMAVEZ" }), /inválido/);
+  // Recusado: o uso volta
+  s.orders.rejectCustomerOrder(primeiro.id, { reason: "Trote" });
+  assert.equal(s.online.track(primeiro.trackingCode).status, "recusado");
+
+  // Limite de pedidos esperando com o mesmo telefone
+  for (let i = 0; i < MAX_WAITING_PER_PHONE; i++) {
+    s.online.create({ ...cliente, type: "retirada", items: lasanhaItem, couponCode: i === 0 ? "UMAVEZ" : undefined });
+  }
+  assert.throws(() => s.online.create({ ...cliente, type: "retirada", items: lasanhaItem }), /já tem pedidos esperando/);
+
+  // Pausado: nada entra; só retirada desligada também barra
+  s.online.updateSettings({ pickupEnabled: false }, dono);
+  assert.throws(() => s.online.quote({ type: "retirada", items: lasanhaItem }), /retirada está pausada/);
+  s.online.updateSettings({ active: false }, dono);
+  assert.throws(() => s.online.quote({ type: "delivery", items: lasanhaItem }), /pausados/);
+
+  // Trilha da configuração e dos cupons
+  const actions = s.audit.list({}).items.map((e) => e.action);
+  assert.ok(actions.includes("pedido_online.config") && actions.includes("cupom.salvar"));
+});
+
+test("pedido online: pago na retirada vira venda com a gorjeta; retenção apaga os dados pessoais", () => {
+  const { s, lasanha, db } = setup();
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha-de-teste-123" });
+  const p = s.online.create({ ...cliente, type: "retirada", items: [{ productId: lasanha.id }], tipCents: 300 });
+  s.orders.send(p.id);
+  s.orders.advance(p.id);
+  s.orders.advance(p.id);
+  s.orders.advance(p.id);
+  const closed = s.orders.close(p.id, { payments: [{ method: "pix", amountCents: 5300 }] });
+  assert.equal(closed.order.status, "fechado");
+  assert.equal(s.online.track(p.trackingCode).status, "fechado");
+
+  // Gorjeta fica fora do faturamento (é da equipe) e aparece à parte
+  const sales = s.reports.summary().sales;
+  assert.equal(sales.revenueCents, 5000);
+  assert.equal(sales.tipsCents, 300);
+
+  // Pedido falso nunca recusado, com observação no item e motivo de cancelamento de item
+  const falso = s.online.create({
+    ...cliente,
+    customerName: "Bia Falsa",
+    type: "retirada",
+    items: [{ productId: lasanha.id, quantity: 2, notes: "sem cebola, ligar 11 97777-0000" }],
+  });
+  s.orders.send(falso.id);
+  const item = s.orders.get(falso.id).items[0]!;
+  s.orders.cancelItem(falso.id, item.id, { reason: "Bia ligou e desistiu" });
+
+  // 91 dias depois: nome, telefone, endereço, código, observações e motivos somem; a venda fica
+  s.privacy.runRetention(dono, { force: true }, Date.now() + 91 * 86_400_000);
+  const row = db.prepare("SELECT customer_name, customer_phone, tracking_code, status FROM orders WHERE id = ?").get(p.id) as Record<string, unknown>;
+  assert.deepEqual({ ...row }, { customer_name: null, customer_phone: null, tracking_code: null, status: "fechado" });
+  assert.equal(s.orders.get(p.id).totals.totalCents, 5300);
+  const rec = db.prepare("SELECT customer_name FROM receivables WHERE order_id = ?").all(p.id) as { customer_name: string | null }[];
+  assert.ok(rec.length > 0 && rec.every((r) => r.customer_name === null), "nome sai da conta a receber");
+  const f = db.prepare("SELECT customer_name, customer_phone FROM orders WHERE id = ?").get(falso.id) as Record<string, unknown>;
+  assert.deepEqual({ ...f }, { customer_name: null, customer_phone: null });
+  const fi = db.prepare("SELECT notes, cancel_reason FROM order_items WHERE order_id = ?").get(falso.id) as Record<string, unknown>;
+  assert.deepEqual({ ...fi }, { notes: null, cancel_reason: "(removido)" });
+  // Rodar de novo não limpa nada de novo
+  const again = s.privacy.runRetention(dono, { force: true }, Date.now() + 92 * 86_400_000);
+  assert.equal(again.onlineOrdersCleared, 0);
+});
+
+test("pedido online: desconto do cupom acompanha os itens e não come a gorjeta", () => {
+  const { s, lasanha, refrigerante } = setup();
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha-de-teste-123" });
+  s.online.saveCoupon(null, { code: "FIXO20", kind: "fixed", value: 2000, minOrderCents: 5000 }, dono);
+  s.online.saveCoupon(null, { code: "DEZ", kind: "percent", value: 10 }, dono);
+
+  // Fixo com mínimo: a equipe tira a lasanha -> abaixo do mínimo, o cupom sai
+  const a = s.online.create({
+    ...cliente,
+    type: "retirada",
+    items: [{ productId: lasanha.id }, { productId: refrigerante.id }],
+    couponCode: "FIXO20",
+    tipCents: 1500,
+  });
+  assert.equal(a.discountCents, 2000);
+  s.orders.send(a.id);
+  const lasanhaItem = s.orders.get(a.id).items.find((i) => i.productId === lasanha.id)!;
+  const semLasanha = s.orders.cancelItem(a.id, lasanhaItem.id, { reason: "Acabou" });
+  assert.equal(semLasanha.totals.discountCents, 0);
+  assert.equal(semLasanha.online?.couponCode, null);
+  assert.equal(semLasanha.totals.totalCents, 700 + 1500);
+
+  // Percentual: pôr item aumenta o desconto
+  const b = s.online.create({ ...cliente, customerPhone: "11 96666-0000", type: "retirada", items: [{ productId: lasanha.id }], couponCode: "DEZ" });
+  assert.equal(b.discountCents, 500);
+  const mais = s.orders.addItem(b.id, { productId: lasanha.id });
+  assert.equal(mais.totals.discountCents, 1000);
+
+  // Desconto à mão da gestão substitui o cupom e não é sobrescrito depois
+  const manual = s.orders.update(b.id, { discountCents: 300 }, dono);
+  assert.equal(manual.online?.couponCode, null);
+  assert.equal(s.orders.addItem(b.id, { productId: refrigerante.id }).totals.discountCents, 300);
+
+  // Fechar: desconto maior que itens + taxas é recusado mesmo com gorjeta cobrindo
+  const c = s.online.create({ ...cliente, customerPhone: "11 95555-0000", type: "retirada", items: [{ productId: refrigerante.id }, { productId: lasanha.id }], tipCents: 2000 });
+  s.orders.send(c.id);
+  assert.throws(
+    () => s.orders.close(c.id, { discountCents: 6000, payments: [{ method: "pix", amountCents: 1700 }] }, dono.id),
+    /Desconto maior/,
+  );
+});
+
+test("API HTTP: pedido online sem login, limites e gestão só para dono/gerente", async () => {
+  const api = await startApi();
+  try {
+    const s = api.services;
+    const lasanha = s.products.create({ name: "Lasanha", category: "massas", priceCents: 4500 });
+    const dono = await api.as("dono");
+    const garcom = await api.as("garcom");
+    assert.equal((await garcom.put("/online/settings", { deliveryFeeCents: 500 })).status, 403);
+    assert.equal((await garcom.post("/online/coupons", { code: "ABC", kind: "fixed", value: 100 })).status, 403);
+    assert.equal((await dono.put("/online/settings", { deliveryFeeCents: 500 })).status, 200);
+    assert.equal((await dono.post("/online/coupons", { code: "ABC10", kind: "fixed", value: 1000 })).status, 201);
+
+    const info = await api.call("GET", "/public/online");
+    assert.equal(info.status, 200);
+    assert.equal(info.body.deliveryFeeCents, 500);
+    const q = await api.call("POST", "/public/online/quote", { type: "delivery", items: [{ productId: lasanha.id }], couponCode: "abc10" });
+    assert.equal(q.body.totalCents, 4000);
+
+    const res = await api.call("POST", "/public/online/orders", {
+      ...cliente,
+      type: "delivery",
+      address: "Rua A, 10",
+      items: [{ productId: lasanha.id }],
+    });
+    assert.equal(res.status, 201);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const track = await api.call("GET", `/public/online/orders/${res.body.trackingCode}`);
+    assert.equal(track.status, 200);
+    assert.equal(track.body.status, "aguardando");
+    assert.equal((await api.call("GET", "/public/online/orders/curto")).status, 404);
+
+    // Cupom errado várias vezes: o aparelho leva 429 com cupom (sem cupom ainda pede)
+    for (let i = 0; i < 10; i++) {
+      await api.call("POST", "/public/online/quote", { type: "retirada", items: [{ productId: lasanha.id }], couponCode: `CHUTE${i}` });
+    }
+    const blocked = await api.call("POST", "/public/online/quote", { type: "retirada", items: [{ productId: lasanha.id }], couponCode: "ABC10" });
+    assert.equal(blocked.status, 429);
+    const semCupom = await api.call("POST", "/public/online/quote", { type: "retirada", items: [{ productId: lasanha.id }] });
+    assert.equal(semCupom.status, 200);
+
+    // Muitos pedidos do mesmo aparelho em 10 minutos
+    let last = 0;
+    for (let i = 0; i < 5; i++) {
+      last = (
+        await api.call("POST", "/public/online/orders", {
+          ...cliente,
+          customerPhone: `1197777000${i}`,
+          type: "retirada",
+          items: [{ productId: lasanha.id }],
+        })
+      ).status;
+    }
+    assert.equal(last, 429);
+  } finally {
+    api.close();
+  }
+});

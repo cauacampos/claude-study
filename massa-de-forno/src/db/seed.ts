@@ -176,6 +176,10 @@ transaction(db, () => {
     dueDate: addDays(t, -2), // já vencida, para ver o filtro "vencida"
   });
 
+  // Pedido online pelo cardápio: taxa de entrega fixa, pedido mínimo e um cupom de boas-vindas
+  s.online.updateSettings({ deliveryFeeCents: 800, minOrderCents: 3000 }, dono);
+  s.online.saveCoupon(null, { code: "BEMVINDO", kind: "percent", value: 10 }, dono);
+
   // Fidelidade: a cada 10 compras de R$ 30,00 ou mais, um refrigerante grátis (vale 60 dias)
   s.loyalty.updateSettings({
     active: true,

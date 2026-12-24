@@ -4,6 +4,7 @@ import { ProductsService } from "./modules/products/products.service.js";
 import { TablesService } from "./modules/tables/tables.service.js";
 import { OrdersService } from "./modules/orders/orders.service.js";
 import { PayablesService } from "./modules/payables/payables.service.js";
+import { OnlineOrdersService } from "./modules/online/online.service.js";
 import { ReceivablesService } from "./modules/receivables/receivables.service.js";
 import { BillsService } from "./modules/bills/bills.service.js";
 import { UsersService } from "./modules/users/users.service.js";
@@ -41,9 +42,11 @@ export function createServices(db: Database) {
   const purchases = new PurchasesService(db, { ingredients, suppliers, payables });
   const reports = new ReportsService(db, { orders, bills });
   const privacy = new PrivacyService(db, { customers, audit, users });
+  const online = new OnlineOrdersService(db, { orders, products, audit });
   return {
     audit,
     privacy,
+    online,
     users,
     customers,
     ingredients,

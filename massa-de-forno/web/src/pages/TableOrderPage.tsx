@@ -13,6 +13,7 @@ import { usePolling } from "../lib/usePolling";
 import { addLine, choicesLabel, lineKey, lineTotal, quantityOf, setQuantity, type CartLine, type Choice } from "./pos/cart";
 import { ComboModal } from "./pos/ComboModal";
 import { Stepper } from "./pos/Stepper";
+import { asProduct } from "./online/online";
 
 const STATUS: Record<CustomerOrderStatus, { label: string; tone: string }> = {
   aguardando: { label: "Esperando o garçom", tone: "chip--warn" },
@@ -29,20 +30,6 @@ const MAX_UNITS = 30;
 
 /** Pedidos de mais de 12 h (outra visita) não aparecem mais em "Seus pedidos". */
 const KEEP_MS = 12 * 60 * 60 * 1000;
-
-/** O cardápio público no formato que o carrinho e a janela de combo do PDV usam. */
-function asProduct(p: PublicMenuItem): Product {
-  return {
-    ...p,
-    active: true,
-    comboGroups: p.comboGroups.map((g) => ({
-      id: g.id,
-      name: g.name,
-      chooseQuantity: g.chooseQuantity,
-      options: g.options.map((o) => ({ productId: o.productId, productName: o.name, extraPriceCents: o.extraPriceCents })),
-    })),
-  };
-}
 
 /** Ids dos pedidos que este celular fez nesta mesa (para acompanhar). */
 function useMyOrders(token: string) {

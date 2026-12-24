@@ -61,8 +61,25 @@ export function PrivacyNoticePage() {
           </section>
 
           <section>
+            <h2>Pedido pelo site (delivery ou retirada)</h2>
+            <p>
+              Também <strong>sem cadastro nem login</strong>. Pedimos só nome e telefone (para confirmar e falar com você
+              sobre o pedido) e, no delivery, o endereço e um complemento. Esses dados ficam só naquele pedido e são
+              apagados <strong>90 dias</strong> depois que ele termina (o pedido e o valor ficam, sem identificar você).
+              Você recebe um link secreto para acompanhar o pedido; quem tiver o link vê a situação, os itens e os valores,
+              nunca o seu nome, telefone ou endereço. O pagamento é feito na entrega ou na retirada: o site não pede dados
+              de cartão.
+            </p>
+            <p>
+              Neste aparelho ficam guardados o carrinho e os links dos seus pedidos dos últimos 2 dias. Seus dados de
+              contato só ficam guardados se você marcar <strong>Lembrar meus dados neste aparelho</strong>; para apagar,
+              desmarque essa opção ou toque em <strong>Esquecer neste aparelho</strong> em "Seus pedidos" no cardápio.
+            </p>
+          </section>
+
+          <section>
             <h2>Clientes de delivery e da fidelidade</h2>
-            <p>Quando você pede um delivery ou entra no programa de fidelidade, a equipe pode cadastrar:</p>
+            <p>Quando você pede um delivery pelo telefone ou no balcão, ou entra no programa de fidelidade, a equipe pode cadastrar:</p>
             <ul>
               <li>nome e telefone (para identificar e falar com você sobre o pedido);</li>
               <li>endereço e complemento (só para a entrega);</li>

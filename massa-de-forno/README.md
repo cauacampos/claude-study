@@ -3,8 +3,8 @@
 API (back-end) para organizar o restaurante **Massa de Forno**: insumos, cardápio, mesas e
 contas da mesa, pedidos (mesa, balcão e delivery), contas a pagar, contas a receber e relatórios.
 
-As telas ficam em [`web/`](web/) (React). Já prontas: **cardápio público** (página inicial, sem
-login), **cozinha** (comandas em tempo real), **mesas** (salão, juntar/trocar/dividir e QR codes), **pedido pelo QR code da mesa**, **primeiro acesso** (cadastro do dono),
+As telas ficam em [`web/`](web/) (React). Já prontas: **cardápio público com pedido online** (página inicial, sem
+login: delivery ou retirada), **cozinha** (comandas em tempo real), **mesas** (salão, juntar/trocar/dividir e QR codes), **pedido pelo QR code da mesa**, **primeiro acesso** (cadastro do dono),
 **login**, **painel**, **pedidos (PDV)**, **caixa** (pagamento) e **usuários** (cadastro da
 equipe); as outras entram
 aos poucos. Veja [Telas](#telas-web).
@@ -108,9 +108,24 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   (ex.: novo usuário) sobem de baixo.
 - **Cardápio** (`/`, público): busca (sem diferenciar acento), abas por categoria e os pratos
   com ícone (sem foto), descrição, preço e, no combo, as opções de cada grupo com o acréscimo.
-  Só para ver: o pedido é feito com o garçom ou no balcão. No topo, **Área da equipe** leva ao
+  Com o pedido pelo site aberto, cada prato tem − quantidade + (combo: **Montar**) e a barra de
+  baixo **Finalizar pedido · R$ ...** leva à finalização; o carrinho fica salvo no aparelho. Com
+  o site pausado, aparece um aviso e o cardápio volta a ser só para ver. **Seus pedidos** mostra
+  os pedidos feitos deste aparelho nos últimos 2 dias, com a situação, e **Esquecer neste
+  aparelho** (apaga os links dos pedidos e os dados lembrados). No topo, **Área da equipe** leva ao
   login (já logado: **Ir para o painel**); o login tem o link **Ver o cardápio** de volta. Um
   endereço que não existe cai no cardápio.
+- **Finalizar pedido** (`/pedido`, público, sem conta): no estilo "falta só um passo", em
+  cartões: **Seu pedido** (toque para ver, mudar quantidade ou tirar item), **Como quer
+  receber?** (Delivery com a taxa ou Retirar no balcão, só os que estiverem ligados), nome,
+  telefone (WhatsApp), endereço e complemento (só delivery), observação e **Lembrar meus dados
+  neste aparelho** (opcional, desmarcado; desmarcar apaga na hora); **Total** com o detalhe (itens, entrega, desconto,
+  gorjeta) calculado pela API; **gorjeta** opcional (Não, obrigado / R$ 2 / R$ 5 / outro
+  valor); **cupom** (Usar → "Cupom válido" ou o erro); **Pagamento** na entrega/retirada:
+  Pix, Dinheiro (com "troco para quanto?") ou Cartão. Botão fixo **Enviar pedido · R$ ...**.
+- **Acompanhar o pedido** (`/pedido/<código>`, público): situação em etapas (recebido →
+  na cozinha → saiu para entrega/pronto para retirar → entregue), recusado quando a loja não
+  aceita, itens e valores; atualiza a cada 15 s. Não mostra nome, telefone nem endereço.
 - **Pedido pelo QR code da mesa** (`/mesa/<código>`, público): o cliente aponta a câmera para
   o QR colado na mesa e vê o mesmo cardápio com "Mesa N" no topo, agora com − quantidade + e
   **Montar** no combo. A barra de baixo ("Ver meu pedido · R$ ...") abre o pedido: mudar
@@ -248,8 +263,15 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   `localStorage` só o `deviceToken` (aparelho conhecido), que sozinho não dá acesso. Quem não
   tem conta pede ao dono ou gerente (não existe auto-cadastro de funcionário). Link
   **Privacidade e seus dados** no rodapé.
-- **Pedidos** (`/pedidos`, salão, caixa e gestão — a cozinha não vê) tem duas abas:
-  **Novo pedido** (o PDV, abaixo) e **Acompanhar** (`/pedidos?aba=acompanhar`):
+- **Pedidos** (`/pedidos`, salão, caixa e gestão — a cozinha não vê) tem as abas
+  **Novo pedido** (o PDV, abaixo), **Acompanhar** (`/pedidos?aba=acompanhar`) e, só para dono e
+  gerente, **Site** (`/pedidos?aba=site`): receber pedidos pelo site (abrir/pausar), delivery e
+  retirada ligados ou não, **taxa de entrega** fixa e **pedido mínimo** (sem a taxa), e os
+  **cupons** (código, % ou R$, mínimo, validade, limite de usos, ativo; mostra quantas vezes
+  foi usado). Os pedidos do site chegam na caixa **Pedidos dos clientes (QR da mesa e site)**
+  do Novo pedido, com Delivery/Retirada, telefone (toque para ligar), endereço, como vai pagar
+  (e troco), cupom e gorjeta; **Aceitar e enviar à cozinha** ou **Recusar**.
+  Na aba **Acompanhar**:
   - resumo no topo: **na cozinha**, **prontos para entregar** e **aguardando pagamento**
     (entregues ainda não pagos; na mesa, até pagar a conta); tocar num deles filtra a lista;
   - filtros: **Em andamento**, **Prontos** e **Aguardando pagamento** (de qualquer dia),
@@ -593,6 +615,36 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 - O sistema calcula o **custo (CMV)** e a **margem** do prato com base no custo dos insumos.
 - Cada produto tem um **setor** de preparo (`cozinha` por padrão; ex.: `bar`, `sobremesas`).
   A comanda é separada por setor.
+- **Pedido online** (`OnlineOrdersService`, `/public/online/...`, sem login nem cadastro):
+  - delivery (vira pedido `delivery`, com a taxa fixa da configuração) ou retirada (vira
+    pedido `balcao`); `source = 'cliente'`, então **espera a equipe aceitar** (`send`, quando o
+    estoque baixa) ou recusar, como o pedido do QR;
+  - pede só o necessário: nome, telefone e, no delivery, endereço (+ complemento); observação
+    opcional; a forma de pagamento é só a **preferência** (Pix, dinheiro com troco ≥ total,
+    cartão): paga-se na entrega/retirada, pelo caixa, como qualquer pedido;
+  - **pedido mínimo** sobre os itens (sem a taxa); site **pausado** ou delivery/retirada
+    desligados recusam o pedido;
+  - **cupom**: código sem diferenciar maiúsculas; inválido, desativado, vencido (`validUntil`
+    é o último dia) ou esgotado (`maxUses`, contam os pedidos não cancelados) → "Cupom inválido ou
+    expirado"; abaixo do mínimo do cupom avisa o valor (e conta como tentativa errada no limite). O desconto é % dos itens (arredondado) ou
+    valor fixo (até o valor dos itens) e vai para o `discount_cents` do pedido. Se a equipe
+    põe ou tira itens depois, o desconto é **recalculado** sobre os itens atuais; se ficar
+    abaixo do mínimo do cupom, o cupom sai do pedido. Desconto dado à mão pela gestão
+    (editar o pedido ou no fechamento) **substitui** o cupom;
+  - **gorjeta** opcional (até R$ 200) em `tip_cents`: entra no total do pedido (e no que se
+    paga, aparece no caixa), mas **não é faturamento**: os relatórios (faturamento, ticket,
+    DRE, por canal/horário) usam o total sem gorjeta e mostram `tipsCents` à parte (a
+    repassar à equipe; como lançar, confirmar com o contador); também não conta para a
+    compra mínima da fidelidade. O desconto não pode passar de itens + taxas (a gorjeta não
+    "cobre" desconto);
+  - a resposta traz um **código de acompanhamento** secreto (`tracking_code`, 24 caracteres
+    aleatórios); `GET /public/online/orders/<código>` mostra só situação, itens e valores;
+  - limites: 30 unidades por pedido; no máximo 30 pedidos do site esperando a loja e 2 por
+    telefone (429); 5 envios por 10 minutos por IP; cotação 60/min por IP; 10 cupons inválidos
+    por 10 minutos por IP (depois disso, só pedidos sem cupom passam); 30 códigos de
+    acompanhamento errados por minuto por IP. Respostas com `Cache-Control: no-store`;
+  - configuração (`PUT /online/settings`) e cupons só dono/gerente, com trilha de auditoria
+    (`pedido_online.config` e `cupom.salvar`, com o antes → depois de cada campo mudado).
 - **Cardápio público** (`GET /public/menu`, sem login): os produtos ativos com nome, descrição,
   categoria, tipo, preço e, no combo, os grupos com as opções ainda à venda (e o acréscimo).
   Não mostra ficha técnica, custo, margem nem setor. Combo com um grupo sem nenhuma opção à
@@ -1043,6 +1095,11 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
   - a trilha de auditoria guarda **5 anos** (`AUDIT_RETENTION_DAYS` = 1825 dias; prazo a
     **confirmar com o contador**); o que passa disso sai;
   - sessões de login vencidas também saem;
+  - pedidos do site (delivery/retirada) fechados ou cancelados há mais de **90 dias**
+    (`ONLINE_ORDER_RETENTION_DAYS`), ou criados há mais de 90 dias e nunca terminados, perdem
+    nome, telefone, endereço, observações (do pedido e dos itens), motivos de cancelamento
+    (viram "(removido)"), troco, o código de acompanhamento e o nome copiado para a conta a
+    receber (o pedido, os valores e a venda ficam);
   - **trava** (a referência são as rodadas registradas desde a última **forçada**, que reinicia
     a referência; assim um relógio adiantado uma vez não trava para sempre):
     - `relogio`: há rodada registrada com hora **depois de agora** (o relógio voltou);
@@ -1099,6 +1156,15 @@ Simplificações a saber:
 |---|---|---|
 | GET | `/health` | verifica se a API está no ar (público) |
 | GET | `/public/menu` | cardápio para os clientes (público, sem custo nem ficha técnica) |
+| GET | `/public/online` | pedido pelo site: `{active, deliveryEnabled, pickupEnabled, deliveryFeeCents, minOrderCents}` (público) |
+| POST | `/public/online/quote` | cotação: `{type, items, couponCode?, tipCents?}` → itens, taxa, desconto, gorjeta, total (público) |
+| POST | `/public/online/orders` | pedido delivery/retirada (público; espera a equipe) → pedido + `trackingCode` |
+| GET | `/public/online/orders/:código` | acompanhar o pedido do site (público; sem dados pessoais) |
+| GET | `/online/settings` | configuração do pedido pelo site (salão, caixa, gestão) |
+| PUT | `/online/settings` | mudar a configuração (dono/gerente) |
+| GET | `/online/coupons` | cupons, com quantas vezes foram usados (dono/gerente) |
+| POST | `/online/coupons` | criar cupom (dono/gerente) |
+| PUT | `/online/coupons/:id` | editar cupom (dono/gerente) |
 | GET | `/public/tables/:código` | mesa do QR code: `{number}` (público) |
 | POST | `/public/tables/:código/orders` | cliente faz o pedido pelo QR (público; espera o garçom) |
 | GET | `/public/tables/:código/orders?ids=` | cliente acompanha os pedidos que fez (público) |
