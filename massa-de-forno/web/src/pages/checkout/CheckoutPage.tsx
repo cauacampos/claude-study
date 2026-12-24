@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import type { Bill, CashSession, Order, PaymentMethod } from "../../api/types";
 import { ADMIN, can, useAuth } from "../../auth/AuthContext";
 import { money, since } from "../../lib/format";
+import { isWaitingCustomerOrder } from "../../lib/orders";
 import { useNow, usePolling } from "../../lib/usePolling";
 import { CashBar } from "./CashBar";
 import { CheckoutPanel, type Target } from "./CheckoutPanel";
@@ -126,7 +127,9 @@ export function CheckoutPage() {
                           {b.totals.paidCents > 0 && ` · já pago ${money(b.totals.paidCents)}`}
                         </small>
                       </span>
-                      {b.pendingOrderIds.length > 0 && <span className="chip chip--warn">na cozinha</span>}
+                      {b.pendingOrderIds.length > 0 && (
+                        <span className="chip chip--warn">{b.orders.some(isWaitingCustomerOrder) ? "a confirmar" : "em andamento"}</span>
+                      )}
                       <strong className="pay-row__amount">{money(b.totals.remainingCents)}</strong>
                     </button>
                   </li>

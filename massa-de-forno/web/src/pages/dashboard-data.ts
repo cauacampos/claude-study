@@ -2,6 +2,7 @@ import { api } from "../api/client";
 import type { Bill, Ingredient, Order, ProductRanking, RestaurantTable, Summary, User } from "../api/types";
 import { ADMIN, FLOOR, can } from "../auth/AuthContext";
 import { addDays, isoDate } from "../lib/format";
+import { orderStatusLabel } from "../lib/orders";
 
 /** Tudo o que o painel mostra. O que o perfil não pode ver vem como null. */
 export interface DashboardData {
@@ -88,12 +89,12 @@ function orderTitle(o: Order, tableNumber: number | undefined) {
   return o.type === "balcao" ? "Balcão" : "Delivery";
 }
 
-/** Pedidos que ainda estão na cozinha ou esperando entrega. */
+/** Pedidos esperando confirmação, na cozinha ou esperando entrega. */
 export function inProgress(d: DashboardData): Order[] {
   return d.orders.filter((o) => IN_PROGRESS.has(o.status));
 }
 
-export function inProgressEntries(d: DashboardData, label: (s: string) => string): QueueEntry[] {
+export function inProgressEntries(d: DashboardData): QueueEntry[] {
   const numberOf = new Map(d.tables.map((t) => [t.id, t.number]));
   return inProgress(d)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -106,7 +107,7 @@ export function inProgressEntries(d: DashboardData, label: (s: string) => string
         title: orderTitle(o, n),
         detail: `Pedido #${o.id} · ${plural(itemCount(o), "item", "itens")}`,
         since: o.createdAt,
-        badge: { label: label(o.status), tone: STATUS_TONE[o.status] ?? "neutral" },
+        badge: { label: orderStatusLabel(o), tone: STATUS_TONE[o.status] ?? "neutral" },
       };
     });
 }

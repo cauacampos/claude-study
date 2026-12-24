@@ -9,7 +9,8 @@ import {
 } from "lucide-react";
 import { api } from "../../api/client";
 import type { Order, Product, RestaurantTable } from "../../api/types";
-import { money, ORDER_STATUS_LABEL, since } from "../../lib/format";
+import { money, since } from "../../lib/format";
+import { orderStatusLabel } from "../../lib/orders";
 import { useNow, usePolling } from "../../lib/usePolling";
 import { itemCount, orderCode, STATUS_TONE } from "../dashboard-data";
 import { addLine, MAX_LINE_QUANTITY, parseMoney, quantityOf, setNotes, setQuantity, lineTotal, type CartLine, type Choice } from "./cart";
@@ -323,7 +324,7 @@ function ActiveOrders({ orders, tables, now }: { orders: Order[] | null; tables:
                     </div>
                     <div className="order-card__foot">
                       <span className={`chip chip--${STATUS_TONE[o.status] ?? "neutral"}`}>
-                        {ORDER_STATUS_LABEL[o.status] ?? o.status}
+                        {orderStatusLabel(o)}
                       </span>
                       <strong>{money(o.totals.totalCents)}</strong>
                     </div>

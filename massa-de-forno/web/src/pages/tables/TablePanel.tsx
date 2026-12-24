@@ -18,7 +18,8 @@ import { api } from "../../api/client";
 import type { Bill, RestaurantTable } from "../../api/types";
 import { CASHIER, can, useAuth } from "../../auth/AuthContext";
 import { Modal } from "../../components/Modal";
-import { money, ORDER_STATUS_LABEL } from "../../lib/format";
+import { money } from "../../lib/format";
+import { orderStatusLabel } from "../../lib/orders";
 import { billByTable, STATUS_LABEL, type FloorData } from "./TablesPage";
 
 type Done = (message: string, nextTableId?: number | null) => Promise<void>;
@@ -322,7 +323,7 @@ function BillView({
                 <li key={o.id}>
                   <div className="table-orders__head">
                     <strong>#{o.id}</strong>
-                    <span className="chip">{ORDER_STATUS_LABEL[o.status] ?? o.status}</span>
+                    <span className="chip">{orderStatusLabel(o)}</span>
                     {o.source === "cliente" && <span className="chip chip--info">QR</span>}
                     <span className="table-orders__total">{money(o.totals.totalCents)}</span>
                   </div>

@@ -275,9 +275,12 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
   do Novo pedido, com Delivery/Retirada, telefone (toque para ligar), endereço, como vai pagar
   (e troco), cupom e gorjeta; **Aceitar e enviar à cozinha** ou **Recusar**.
   Na aba **Acompanhar**:
-  - resumo no topo: **na cozinha**, **prontos para entregar** e **aguardando pagamento**
-    (entregues ainda não pagos; na mesa, até pagar a conta); tocar num deles filtra a lista;
-  - filtros: **Em andamento**, **Prontos** e **Aguardando pagamento** (de qualquer dia),
+  - resumo no topo: **a confirmar** (pedido de cliente, do QR ou do site, que a equipe ainda não
+    enviou: a cozinha não o vê), **na cozinha** (algum item na fila ou em preparo), **prontos
+    para entregar** e **aguardando pagamento** (entregues ainda não pagos; na mesa, até pagar a
+    conta); tocar num deles filtra a lista;
+  - filtros: **Em andamento**, **A confirmar**, **Na cozinha**, **Prontos** e **Aguardando
+    pagamento** (de qualquer dia),
     **Pagos** e **Cancelados** (pelo dia em que foram pagos/cancelados) e **Todos do dia**
     (abertos no dia); tipo (mesa, balcão, delivery); busca por número,
     cliente, mesa ou prato. Só a gestão escolhe o **dia** (os outros perfis veem hoje, regra
@@ -297,7 +300,9 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     cada pedido feito pelo QR que espera o garçom. **Enviar para a cozinha** (aí o estoque
     baixa) ou **Recusar** com um motivo (atalhos: pedido repetido, ninguém na mesa, item em
     falta, cliente desistiu) — o cliente vê "Recusado" no celular;
-  - os **pedidos em aberto** (código, cliente/mesa, itens, tempo, status e valor);
+  - os **pedidos em aberto** (código, cliente/mesa, itens, tempo, status e valor). Em todas as
+    telas da equipe, pedido de cliente que espera confirmação aparece como **A confirmar**
+    (regra única em `web/src/lib/orders.ts`), nunca como se já estivesse na cozinha;
   - **cardápio** com busca e abas por categoria; cada prato tem ícone (sem foto), descrição,
     preço e − quantidade +. **Combo** abre uma janela para escolher as opções de cada grupo
     (com o acréscimo de preço, ex.: suco + R$ 3,00);

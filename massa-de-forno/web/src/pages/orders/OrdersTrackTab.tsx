@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, ChefHat, Clock, HandCoins, Search, UtensilsCrossed } from "lucide-react";
+import { BellRing, CheckCircle2, ChefHat, Clock, HandCoins, Search, UtensilsCrossed } from "lucide-react";
 import { api } from "../../api/client";
 import type { Order, OrderType, RestaurantTable } from "../../api/types";
 import { ADMIN, can, useAuth } from "../../auth/AuthContext";
-import { isoDate, money, ORDER_STATUS_LABEL, since } from "../../lib/format";
+import { isoDate, money, since } from "../../lib/format";
+import { isInKitchen, isWaitingCustomerOrder, orderStatusLabel } from "../../lib/orders";
 import { useNow, usePolling } from "../../lib/usePolling";
 import { orderCode, STATUS_TONE } from "../dashboard-data";
 import { RESTAURANT_TZ, restaurantNow } from "../reports/period";
 import { itemProgress, orderTitle } from "./order-view";
 import { OrderDetailModal } from "./OrderDetailModal";
 
-type Filter = "ativos" | "prontos" | "aguardando" | "fechados" | "cancelados" | "todos";
+type Filter = "ativos" | "confirmar" | "cozinha" | "prontos" | "aguardando" | "fechados" | "cancelados" | "todos";
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "ativos", label: "Em andamento" },
+  { value: "confirmar", label: "A confirmar" },
+  { value: "cozinha", label: "Na cozinha" },
   { value: "prontos", label: "Prontos" },
   { value: "aguardando", label: "Aguardando pagamento" },
   { value: "fechados", label: "Pagos" },
@@ -70,7 +73,8 @@ export function OrdersTrackTab() {
   const summary = useMemo(() => {
     const a = live.data?.active ?? [];
     return {
-      cooking: a.filter((o) => o.status === "aberto" || o.status === "em_preparo").length,
+      waiting: a.filter(isWaitingCustomerOrder).length,
+      cooking: a.filter(isInKitchen).length,
       ready: a.filter((o) => o.status === "pronto").length,
       awaiting: a.filter((o) => o.status === "entregue").length,
     };
@@ -80,6 +84,8 @@ export function OrdersTrackTab() {
     if (!fresh) return null;
     let base: Order[];
     if (filter === "ativos") base = fresh.active;
+    else if (filter === "confirmar") base = fresh.active.filter(isWaitingCustomerOrder);
+    else if (filter === "cozinha") base = fresh.active.filter(isInKitchen);
     else if (filter === "prontos") base = fresh.active.filter((o) => o.status === "pronto");
     else if (filter === "aguardando") base = fresh.active.filter((o) => o.status === "entregue");
     else {
@@ -123,7 +129,16 @@ export function OrdersTrackTab() {
       </header>
 
       <div className="kpis track-kpis">
-        <button type="button" className="kpi kpi--button" onClick={() => setFilter("ativos")}>
+        <button type="button" className="kpi kpi--button" onClick={() => setFilter("confirmar")}>
+          <span className="kpi__icon tone-blue" aria-hidden>
+            <BellRing size={20} />
+          </span>
+          <span className="kpi__body">
+            <span className="kpi__label">A confirmar</span>
+            <strong className="kpi__value">{live.data ? summary.waiting : "…"}</strong>
+          </span>
+        </button>
+        <button type="button" className="kpi kpi--button" onClick={() => setFilter("cozinha")}>
           <span className="kpi__icon tone-orange" aria-hidden>
             <ChefHat size={20} />
           </span>
@@ -203,6 +218,9 @@ export function OrdersTrackTab() {
             </label>
           )}
         </div>
+        {filter === "confirmar" && (
+          <p className="muted small">A cozinha ainda não vê estes pedidos. Para confirmar ou recusar, use a aba Novo pedido.</p>
+        )}
         {usesDay(filter) && (
           <p className="muted small">
             {filter === "todos" ? "Pedidos abertos" : filter === "fechados" ? "Pedidos pagos" : "Pedidos cancelados"}{" "}
@@ -243,7 +261,7 @@ export function OrdersTrackTab() {
                     </span>
                     <span className="finance-row__value">
                       <span className={`chip chip--${o.status === "cancelado" ? "danger" : o.status === "fechado" ? "money" : (STATUS_TONE[o.status] ?? "neutral")}`}>
-                        {ORDER_STATUS_LABEL[o.status] ?? o.status}
+                        {orderStatusLabel(o)}
                       </span>
                       <strong>{money(o.totals.totalCents)}</strong>
                     </span>
@@ -282,6 +300,10 @@ function emptyText(f: Filter) {
   switch (f) {
     case "ativos":
       return "Nenhum pedido em andamento agora.";
+    case "confirmar":
+      return "Nenhum pedido de cliente esperando confirmação.";
+    case "cozinha":
+      return "Nenhum pedido na cozinha agora.";
     case "aguardando":
       return "Nenhum pedido esperando pagamento.";
     case "prontos":

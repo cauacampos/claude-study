@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Banknote, ChefHat, FileText, Plus, Trash2, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { Bill, LoyaltyReward, Order, PaymentMethod } from "../../api/types";
-import { isoDate, money, ORDER_STATUS_LABEL } from "../../lib/format";
+import { isoDate, money } from "../../lib/format";
+import { orderStatusLabel } from "../../lib/orders";
 import { parseMoney } from "../pos/cart";
 import { Modal } from "../../components/Modal";
 import { Stepper } from "../pos/Stepper";
@@ -261,7 +262,7 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
                   <div className="bill-items__order">
                     <span>Pedido #{o.id}</span>
                     <span className={`chip ${pending.includes(o.id) ? "chip--warn" : "chip--ok"}`}>
-                      {ORDER_STATUS_LABEL[o.status] ?? o.status}
+                      {orderStatusLabel(o)}
                     </span>
                   </div>
                 )}

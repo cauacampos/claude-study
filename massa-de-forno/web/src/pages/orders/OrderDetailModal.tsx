@@ -5,7 +5,8 @@ import { api } from "../../api/client";
 import type { Order, OrderItem } from "../../api/types";
 import { ADMIN, CASHIER, can, useAuth } from "../../auth/AuthContext";
 import { Modal } from "../../components/Modal";
-import { money, ORDER_STATUS_LABEL } from "../../lib/format";
+import { money } from "../../lib/format";
+import { orderStatusLabel } from "../../lib/orders";
 import { RESTAURANT_TZ } from "../reports/period";
 import { orderCode } from "../dashboard-data";
 import { ITEM_STATUS_LABEL, ITEM_STATUS_TONE, orderTitle } from "./order-view";
@@ -173,7 +174,7 @@ export function OrderDetailModal({
             </small>
           </span>
           <span className={`chip chip--${order.status === "cancelado" ? "danger" : order.status === "fechado" ? "money" : "info"}`}>
-            {ORDER_STATUS_LABEL[order.status] ?? order.status}
+            {orderStatusLabel(order)}
           </span>
         </div>
 

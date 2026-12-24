@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type { Summary } from "../api/types";
 import { ADMIN, can, useAuth } from "../auth/AuthContext";
-import { firstName, greeting, money, ORDER_STATUS_LABEL, since } from "../lib/format";
+import { firstName, greeting, money, since } from "../lib/format";
 import { useNow, usePolling } from "../lib/usePolling";
 import {
   awaitingEntries,
@@ -310,7 +310,7 @@ function Queue({ data, now }: { data: DashboardData | null; now: Date }) {
     const list =
       tab === "payment" && canSeeBills
         ? awaitingEntries(data, money)
-        : inProgressEntries(data, (s) => ORDER_STATUS_LABEL[s] ?? s);
+        : inProgressEntries(data);
     const term = q.trim().toLowerCase();
     return term
       ? list.filter((e) => `${e.code} ${e.title} ${e.detail}`.toLowerCase().includes(term))
