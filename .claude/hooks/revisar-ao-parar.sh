@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Hook "Stop": se há mudanças de código que o agente revisor ainda não viu,
-# impede o fim da resposta uma vez e pede para rodar o subagente `revisor`.
+# impede o fim da resposta uma vez e pede para rodar o subagente `revisor`
+# (e também `seguranca` ou `estilo`, conforme os arquivos que mudaram).
 #
 # Evita laço infinito de duas formas:
 #  - se o Claude já está continuando por causa deste hook (stop_hook_active=true),
@@ -72,6 +73,15 @@ if [[ -n "$sensitive" ]]; then
 Entre elas há arquivos sensíveis (login, permissões, rotas públicas ou dados pessoais/financeiros):
 $(sed 's/^/  - /' <<<"$sensitive")
 Rode também o subagente \"seguranca\" em modo auditoria com o mesmo escopo (ou um general-purpose com as instruções de .claude/agents/seguranca.md) e trate os itens críticos e altos."
+fi
+
+# Mudou tela ou CSS? Pede também o agente de estilo.
+style="$(grep -E '(\.css|/web/src/.*\.tsx|/web/index\.html)$' <<<"$changed" | head -n 10 || true)"
+if [[ -n "$style" ]]; then
+  reason="${reason}
+Entre elas há telas ou CSS:
+$(sed 's/^/  - /' <<<"$style")
+Rode também o subagente \"estilo\" com o mesmo escopo (ou um general-purpose com as instruções de .claude/agents/estilo.md) e corrija o que ele marcar como quebrado ou desalinhado por causa desta mudança."
 fi
 
 jq -n --arg r "$reason" '{decision: "block", reason: $r}'

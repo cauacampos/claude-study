@@ -44,6 +44,13 @@ API de gestão de restaurante — Node 22 + TypeScript (tsx), Express 5, Zod, `n
   sempre responsivo (celular, tablet, desktop). Sem fotos de pratos por enquanto. Permissões
   da tela espelham os grupos da API (`src/auth/AuthContext.tsx`).
 
+## Agentes de revisão (`.claude/agents/`)
+- `revisor`: bugs e regras deste arquivo, em toda mudança de código. Só lê.
+- `estilo`: só o visual (CSS, estrutura das telas, alinhamento, tema claro/escuro, celular e
+  computador), em toda mudança de tela ou CSS. Só lê.
+- `seguranca`: ver a seção abaixo.
+- O hook de parada (`.claude/hooks/revisar-ao-parar.sh`) pede os que se aplicam ao que mudou.
+
 ## Segurança, integridade e LGPD
 - Agente `seguranca` (`.claude/agents/seguranca.md`): audita (só lê) ou implementa medidas
   aprovadas. Chame-o quando uma mudança mexer em login, perfis/permissões, rotas `/public`,
