@@ -447,7 +447,9 @@ export class ReportsService {
     const losses = this.losses(period);
     const expenses = this.db
       .prepare(
-        `SELECT category, SUM(amount_cents) AS total FROM payables
+        // Conta paga conta pelo que saiu de fato (com juros/multa ou desconto).
+        `SELECT category, SUM(CASE WHEN status = 'paga' THEN COALESCE(paid_amount_cents, amount_cents) ELSE amount_cents END) AS total
+         FROM payables
          WHERE status != 'cancelada' AND category != 'fornecedor' AND due_date BETWEEN ? AND ?
          GROUP BY category ORDER BY total DESC`,
       )

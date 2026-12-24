@@ -21,7 +21,7 @@ export function payablesRoutes(service: PayablesService): Router {
     res.json(service.update(idParam.parse(req.params.id), req.body));
   });
   r.post("/:id/pay", (req, res) => {
-    res.json(service.pay(idParam.parse(req.params.id)));
+    res.json(service.pay(idParam.parse(req.params.id), req.body ?? {}, currentUser(req)));
   });
   // Cancelar: { "reason": "..." } (até 200 caracteres); fica quem/quando/por quê e entra na trilha.
   r.post("/:id/cancel", (req, res) => {

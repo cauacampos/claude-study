@@ -191,9 +191,20 @@ porta: variável `API_URL`), por isso a API não precisa de CORS.
     mostram o motivo). **Nova conta a receber** para valores fora das vendas (ex.: encomenda paga
     depois); fiado exige o nome do cliente;
   - **A pagar** (dono e gerente): resumo (vencidas, vencem em até 7 dias, total em aberto e o
-    pago no mês), filtros por situação, **categoria** e mês; em cada conta **Pagar**, editar e
-    cancelar; **Nova conta a pagar** com categoria e fornecedor cadastrado ou nome livre. Mostra
-    de onde veio a conta (compra #N, conta fixa do mês);
+    pago no mês pela data do pagamento), filtros **Em aberto**, **Vencidas** e **Canceladas**,
+    **categoria** e mês; em cada conta **Pagar**, editar e cancelar; **Nova conta a pagar** com
+    categoria e fornecedor cadastrado ou nome livre. Mostra de onde veio a conta (compra #N,
+    conta fixa do mês). **Pagar** abre **Quitar conta**: escolhe a forma (Pix, boleto,
+    transferência, cartão, dinheiro do caixa, dinheiro fora do caixa, outros), o valor pago (a
+    tela mostra juros/multa ou desconto), a data real (mostra o atraso), comprovante e
+    observação. Quitada, a conta sai da lista e vai na hora para **Contas pagas** (botão "Ver em
+    Contas pagas");
+  - **Contas pagas** (dono e gerente): as quitadas pela data do pagamento (mês), com filtros de
+    categoria e forma e busca por descrição, fornecedor ou comprovante; resumo do pago no mês,
+    juros/multas (e quantas com atraso) e descontos. Cada conta abre os detalhes completos:
+    forma, valor da conta e valor pago, vencimento, data do pagamento e atraso, quando e por
+    quem foi registrado, caixa de onde saiu o dinheiro, comprovante, observações, categoria,
+    fornecedor, origem e número;
   - **Contas fixas** (dono e gerente): os modelos (aluguel, energia, folha...) com valor, dia do
     vencimento, período e até que mês já foram gerados; o resumo avisa quais ainda não geraram
     a conta do mês. **Gerar contas do mês** (de 1 a 12 meses, sem duplicar), cadastrar, editar
@@ -929,6 +940,20 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
 ### Contas a pagar
 - Categorias: fornecedor, aluguel, energia, água, gás, salário, imposto, manutenção, outros.
 - "Vencida" é calculado: pendente com vencimento antes de hoje (`?status=vencida`).
+- **Quitar** (`POST /payables/:id/pay`, só dono/gerente): `{ "method": "pix", "paidAmountCents":
+  15200, "paidDate": "2026-12-23", "reference": "E2E...", "notes": "..." }`. Forma obrigatória
+  (`pix`, `boleto`, `transferencia`, `cartao`, `dinheiro_caixa`, `dinheiro`, `outros`); valor
+  pago padrão = valor da conta (maior = juros/multa, menor = desconto); data padrão = hoje, nunca
+  no futuro; comprovante até 100 e observação até 300 caracteres. Guarda quem registrou
+  (`paid_by`) e quando (`paid_at`). **`dinheiro_caixa`** exige caixa aberto e sai da gaveta como
+  **sangria** (não passa do dinheiro que há nela) com descrição neutra ("Pagamento de conta a
+  pagar #N": o caixa vê a gaveta, e o texto da conta pode ter nome e salário); a conta guarda a
+  movimentação. Entra na trilha (`pagavel.pagar`) com valor, valor pago, forma, data do
+  pagamento, movimentação do caixa, categoria e id do fornecedor (sem o comprovante nem a
+  observação). A tela pede para não pôr CPF nem chave Pix pessoal no comprovante/observação.
+- Conta paga devolve `payment` (forma, quem, valor pago, `adjustmentCents`, data real,
+  `daysLate`, comprovante, observação, caixa). `GET /payables?status=paga&paidFrom=&paidTo=`
+  filtra pela data real e vem da mais recente para a mais antiga.
 - **Cancelar** (`POST /payables/:id/cancel` `{ "reason": "..." }`): só dono/gerente (checado
   no serviço), só pendente, motivo obrigatório (até 200 caracteres). Guarda `canceledBy`,
   `canceledAt` e `cancelReason` e entra na trilha (`pagavel.cancelar`) com o valor, a categoria
@@ -1064,7 +1089,8 @@ Simplificações a saber:
 - O CMV é contado quando a cozinha recebe o pedido (baixa de estoque); o faturamento, quando
   a venda é paga. Em períodos curtos pode haver diferença de um dia.
 - No DRE, compras de fornecedor não são despesa: viram estoque e entram no CMV quando consumidas.
-  Despesas entram pelo vencimento (competência), estejam pagas ou não.
+  Despesas entram pelo vencimento (competência), estejam pagas ou não; a paga entra pelo valor
+  que saiu de fato (com juros/multa ou desconto).
 - Descontos e taxa de serviço são da venda inteira; na curva ABC conta o preço dos itens.
 
 ## Endpoints
@@ -1150,9 +1176,9 @@ Simplificações a saber:
 | GET | `/kitchen/queue` | fila da cozinha (`?sector=bar&includeReady=false`) |
 | POST | `/orders/:id/close` | pagar pedido de balcão/delivery |
 | POST | `/orders/:id/cancel` | cancelar com motivo |
-| GET/POST | `/payables` | listar (`?status=vencida&category=...&from=&to=`) / criar |
+| GET/POST | `/payables` | listar (`?status=vencida&category=...&from=&to=`; pagas: `&paidFrom=&paidTo=`) / criar |
 | GET/PATCH | `/payables/:id` | ver / editar (só pendentes) |
-| POST | `/payables/:id/pay` · `/cancel` | pagar / cancelar (`{ reason }` obrigatório) |
+| POST | `/payables/:id/pay` · `/cancel` | quitar (`{ method, paidAmountCents?, paidDate?, reference?, notes? }`) / cancelar (`{ reason }` obrigatório) |
 | GET/POST | `/receivables` | listar / lançar manualmente |
 | POST | `/receivables/:id/receive` · `/cancel` | dar baixa (`paymentMethod` = pago no caixa) / cancelar com `{ reason }` (cancelar: dono/gerente) |
 | GET/POST | `/recurring-payables` | listar / criar conta recorrente |

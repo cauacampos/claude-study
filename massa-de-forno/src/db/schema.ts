@@ -12,7 +12,7 @@
  * criados com versão antiga são recusados com uma mensagem pedindo o seed.
  * (Quando o sistema tiver dados reais, isso vira um sistema de migrações.)
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export const SCHEMA_SQL = /* sql */ `
 PRAGMA foreign_keys = ON;
@@ -468,7 +468,15 @@ CREATE TABLE IF NOT EXISTS payables (
   amount_cents  INTEGER NOT NULL CHECK (amount_cents > 0),
   due_date      TEXT    NOT NULL, -- YYYY-MM-DD
   status        TEXT    NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','paga','cancelada')),
-  paid_at       TEXT,
+  paid_at       TEXT,    -- quando o pagamento foi registrado no sistema
+  -- Detalhes do pagamento (quitação): forma, quem registrou, valor e data reais, comprovante.
+  paid_method   TEXT CHECK (paid_method IN ('pix','boleto','transferencia','cartao','dinheiro_caixa','dinheiro','outros')),
+  paid_by       INTEGER REFERENCES users(id),
+  paid_amount_cents INTEGER CHECK (paid_amount_cents > 0), -- o que saiu de fato (com juros/multa ou desconto)
+  paid_date     TEXT,    -- YYYY-MM-DD, dia em que foi pago de fato (pode ser antes do registro)
+  payment_reference TEXT, -- comprovante: autenticação, id do Pix, nº do documento
+  payment_notes TEXT,
+  cash_movement_id INTEGER REFERENCES cash_movements(id), -- saída do caixa (pago com dinheiro da gaveta)
   notes         TEXT,
   -- Cancelamento (só dono/gerente, com motivo): quem, quando e por quê.
   canceled_by   INTEGER REFERENCES users(id),

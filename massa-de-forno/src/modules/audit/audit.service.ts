@@ -39,6 +39,7 @@ export const AUDIT_ACTIONS = [
   "retencao.travada",
   "privacidade.contato",
   "recebivel.cancelar",
+  "pagavel.pagar",
   "pagavel.cancelar",
   "produto.preco",
   "produto.receita",

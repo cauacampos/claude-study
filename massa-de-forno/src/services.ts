@@ -32,7 +32,7 @@ export function createServices(db: Database) {
   const paymentMethods = new PaymentMethodsService(db, { audit });
   const cash = new CashService(db, { paymentMethods, audit });
   const receivables = new ReceivablesService(db, { paymentMethods, cash, audit });
-  const payables = new PayablesService(db, { audit });
+  const payables = new PayablesService(db, { audit, cash });
   const recurringPayables = new RecurringPayablesService(db, { payables });
   const loyalty = new LoyaltyService(db, { products, customers, audit });
   const orders = new OrdersService(db, { ingredients, products, tables, receivables, customers, loyalty, audit });

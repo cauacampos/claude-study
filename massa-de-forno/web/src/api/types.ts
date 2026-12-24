@@ -202,11 +202,34 @@ export interface Payable {
   status: "pendente" | "paga" | "cancelada";
   overdue: boolean;
   paidAt: string | null;
+  /** Detalhes da quitação; null se não foi paga. */
+  payment: PayablePayment | null;
   notes: string | null;
   /** Cancelamento: quem (id do usuário), quando e por quê. */
   canceledBy: number | null;
   canceledAt: string | null;
   cancelReason: string | null;
+}
+
+/** Como a conta a pagar foi paga (mesmos códigos da API). */
+export const PAYABLE_PAY_METHODS = ["pix", "boleto", "transferencia", "cartao", "dinheiro_caixa", "dinheiro", "outros"] as const;
+export type PayablePayMethod = (typeof PAYABLE_PAY_METHODS)[number];
+
+export interface PayablePayment {
+  method: PayablePayMethod | null;
+  paidBy: number | null;
+  paidByName: string | null;
+  paidAmountCents: number;
+  /** Pago - valor da conta: positivo = juros/multa, negativo = desconto. */
+  adjustmentCents: number;
+  /** Dia em que foi pago de fato. */
+  paidDate: string;
+  /** Dias depois do vencimento (negativo = antes). */
+  daysLate: number;
+  reference: string | null;
+  notes: string | null;
+  cashMovementId: number | null;
+  cashSessionId: number | null;
 }
 
 export interface RecurringPayable {
@@ -500,6 +523,7 @@ export const AUDIT_ACTIONS = {
   "retencao.travada": "Retenção travada (não rodou)",
   "privacidade.contato": "Contato de privacidade alterado",
   "recebivel.cancelar": "Conta a receber cancelada",
+  "pagavel.pagar": "Conta a pagar quitada",
   "pagavel.cancelar": "Conta a pagar cancelada",
   "produto.preco": "Preço de produto alterado",
   "produto.receita": "Ficha técnica alterada",

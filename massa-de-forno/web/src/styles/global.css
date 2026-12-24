@@ -3903,6 +3903,55 @@ button {
   align-items: center;
 }
 
+.finance-search {
+  flex: 1 1 220px;
+}
+
+.finance-search > input {
+  height: 42px;
+}
+
+.finance-paid-link {
+  margin: -8px 0 16px;
+}
+
+.pay-methods {
+  margin: 4px 0 0;
+}
+
+.paid-row__head {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.paid-row__head:hover {
+  background: var(--surface-2);
+}
+
+.paid-row__chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 0.15s;
+}
+
+.paid-row__chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.paid-row__details {
+  margin: 0 4px 14px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 0.875rem;
+}
+
 .finance-total {
   display: flex;
   justify-content: flex-end;

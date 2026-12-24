@@ -86,3 +86,23 @@ test("detalhe do pedido: quem lançou e pagamentos (a cozinha não vê pagamento
     api.close();
   }
 });
+
+test("API HTTP: quitar conta a pagar exige forma e é só da gestão; quem pagou vem do login", async () => {
+  const api = await startApi();
+  try {
+    const dono = await api.as("dono");
+    const caixa = await api.as("caixa");
+    const conta = await dono.post("/payables", { description: "Gás", category: "gas", amountCents: 6000, dueDate: "2026-01-10" });
+    assert.equal(conta.status, 201);
+    assert.equal((await caixa.post(`/payables/${conta.body.id}/pay`, { method: "pix" })).status, 403);
+    assert.equal((await dono.post(`/payables/${conta.body.id}/pay`, {})).status, 400);
+    const paga = await dono.post(`/payables/${conta.body.id}/pay`, { method: "transferencia", reference: "DOC 99" });
+    assert.equal(paga.status, 200);
+    assert.equal(paga.body.payment.paidByName, "Dono");
+    assert.equal(paga.body.payment.reference, "DOC 99");
+    const lista = await dono.get("/payables?status=paga");
+    assert.deepEqual(lista.body.map((p: { id: number }) => p.id), [conta.body.id]);
+  } finally {
+    api.close();
+  }
+});
