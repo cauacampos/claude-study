@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BellRing, CheckCircle2, ChefHat, Clock, HandCoins, Search, UtensilsCrossed } from "lucide-react";
 import { api } from "../../api/client";
 import type { Order, OrderType, RestaurantTable } from "../../api/types";
@@ -66,6 +66,15 @@ export function OrdersTrackTab() {
   useEffect(() => {
     void refresh();
   }, [filter, date, refresh]);
+  // Celular: o filtro escolhido pelo cartão pode estar fora da faixa. Rola só a faixa, não a página.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = strip.current;
+    const active = el?.querySelector('[aria-pressed="true"]');
+    if (!el || !active) return;
+    const [box, btn] = [el.getBoundingClientRect(), active.getBoundingClientRect()];
+    el.scrollLeft += btn.left + btn.width / 2 - (box.left + box.width / 2);
+  }, [filter]);
   // Resposta de outro filtro/dia (a troca ainda não chegou): não mostra a lista velha como nova.
   const fresh = live.data && live.data.key === `${filter}|${date}` ? live.data : null;
   const numberOf = useMemo(() => new Map((live.data?.tables ?? []).map((t) => [t.id, t.number])), [live.data?.tables]);
@@ -180,7 +189,7 @@ export function OrdersTrackTab() {
       )}
 
       <section className="card track-filters" aria-label="Filtros">
-        <div className="chips-scroll" role="group" aria-label="Situação">
+        <div className="chips-scroll" role="group" aria-label="Situação" ref={strip}>
           {FILTERS.map((f) => (
             <button key={f.value} type="button" className="cat-tab" aria-pressed={filter === f.value} onClick={() => setFilter(f.value)}>
               {f.label}

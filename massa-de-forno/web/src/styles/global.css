@@ -505,6 +505,12 @@ button {
   white-space: nowrap;
 }
 
+@media (min-width: 1700px) {
+  .user-chip__text strong {
+    max-width: 180px;
+  }
+}
+
 .user-chip__text small {
   color: var(--text-muted);
   font-size: 0.75rem;
@@ -2961,6 +2967,12 @@ button {
 @media (max-width: 600px) {
   .kds__tabs .cat-tab {
     padding: 0 10px;
+  }
+}
+
+@media (max-width: 389px) {
+  .kds__tabs .cat-tab {
+    padding: 0 6px;
   }
 }
 

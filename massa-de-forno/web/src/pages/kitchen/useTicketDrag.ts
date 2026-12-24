@@ -6,7 +6,10 @@ import { STAGES, type KitchenTicket } from "./tickets";
 const HOLD_MS = 280;
 /** Distância (px) para o mouse começar a arrastar, e que no toque ainda conta como parado. */
 const SLOP = 8;
-/** No toque, a área só vale depois de o dedo parar nela: quem está rolando a tela solta em movimento. */
+/**
+ * As áreas do celular só valem depois de o dedo parar nelas este tempo: elas ficam no caminho de
+ * quem rola a tela. As colunas (tablet e computador) valem na hora: ir até elas é um gesto de lado.
+ */
 const DWELL_MS = 160;
 
 export interface TicketDrag {
@@ -31,7 +34,7 @@ export const canDrop = (from: KitchenItemStatus, to: KitchenItemStatus) => rank(
  * colunas (`data-drop-col`), que valem do título até o fim da tela, mesmo vazias. Acima delas e
  * na barra do topo é "fora".
  */
-function stageAt(x: number, y: number): KitchenItemStatus | null {
+function stageAt(x: number, y: number): { stage: KitchenItemStatus; zone: boolean } | null {
   if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return null;
   const inside = (el: HTMLElement, toBottom: boolean) => {
     const r = el.getBoundingClientRect();
@@ -39,9 +42,10 @@ function stageAt(x: number, y: number): KitchenItemStatus | null {
   };
   const find = (css: string, toBottom: boolean) => [...document.querySelectorAll<HTMLElement>(css)].find((el) => inside(el, toBottom));
   const zone = find("[data-drop-zone]", false);
-  if (zone) return zone.dataset.dropZone as KitchenItemStatus;
+  if (zone) return { stage: zone.dataset.dropZone as KitchenItemStatus, zone: true };
   if (document.elementFromPoint(x, y)?.closest(".topbar")) return null;
-  return (find("[data-drop-col]", true)?.dataset.dropCol as KitchenItemStatus | undefined) ?? null;
+  const col = find("[data-drop-col]", true);
+  return col ? { stage: col.dataset.dropCol as KitchenItemStatus, zone: false } : null;
 }
 
 /**
@@ -80,18 +84,24 @@ export function useTicketDrag(onDrop: (ticket: KitchenTicket, to: KitchenItemSta
     let aim: KitchenItemStatus | null = null; // embaixo do dedo agora
     let over: KitchenItemStatus | null = null; // onde solta (destacada na tela)
     let dwell = 0;
+    let [restX, restY] = [x0, y0]; // de onde conta o "dedo parado"
     const zones = y0 > window.innerHeight / 2 ? "top" : "bottom";
 
     const place = () => {
       if (!ghost) return;
       ghost.style.transform = `translate(${x - x0}px, ${y - y0}px) rotate(2deg)`;
       const at = stageAt(x, y);
-      const next = at && canDrop(ticket.stage, at) ? at : null;
-      if (next === aim) return;
+      const next = at && canDrop(ticket.stage, at.stage) ? at.stage : null;
+      const wait = touch && next !== null && at!.zone;
+      if (next === aim) {
+        // Já destacada, ou o dedo ainda não saiu do lugar: segue como está.
+        if (!wait || next === over || Math.hypot(x - restX, y - restY) <= SLOP) return;
+      }
       aim = next;
+      [restX, restY] = [x, y];
       window.clearTimeout(dwell);
-      settle(touch ? null : next);
-      if (touch && next) dwell = window.setTimeout(() => settle(next), DWELL_MS);
+      settle(wait ? null : next);
+      if (wait) dwell = window.setTimeout(() => settle(next), DWELL_MS);
     };
     const settle = (stage: KitchenItemStatus | null) => {
       if (stage === over) return;
