@@ -12,6 +12,11 @@ export interface TicketDrag {
   from: KitchenItemStatus;
   /** Etapa embaixo do dedo/cursor, se der para soltar ali. */
   over: KitchenItemStatus | null;
+  /**
+   * Celular: ponta da tela onde aparecem as áreas de soltar, sempre a oposta à do dedo. Se
+   * abrissem embaixo dele, uma tremida e soltar avançaria a comanda sem querer.
+   */
+  zones: "top" | "bottom";
 }
 
 const rank = (s: string) => STAGES.findIndex((x) => x.status === s);
@@ -21,19 +26,19 @@ export const canDrop = (from: KitchenItemStatus, to: KitchenItemStatus) => rank(
 
 /**
  * Etapa no ponto (x, y): primeiro as áreas de soltar do celular (`data-drop-zone`), depois as
- * colunas (`data-drop-col`), que valem na altura toda da tela, mesmo vazias.
+ * colunas (`data-drop-col`), que valem do título até o fim da tela, mesmo vazias. Acima delas e
+ * na barra do topo é "fora".
  */
 function stageAt(x: number, y: number): KitchenItemStatus | null {
-  const hit = (attr: "dropZone" | "dropCol", css: string, anyHeight: boolean) => {
-    for (const el of document.querySelectorAll<HTMLElement>(css)) {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && x >= r.left && x <= r.right && (anyHeight || (y >= r.top && y <= r.bottom))) {
-        return el.dataset[attr] as KitchenItemStatus;
-      }
-    }
-    return null;
+  const inside = (el: HTMLElement, toBottom: boolean) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && (toBottom || y <= r.bottom);
   };
-  return hit("dropZone", "[data-drop-zone]", false) ?? hit("dropCol", "[data-drop-col]", true);
+  const find = (css: string, toBottom: boolean) => [...document.querySelectorAll<HTMLElement>(css)].find((el) => inside(el, toBottom));
+  const zone = find("[data-drop-zone]", false);
+  if (zone) return zone.dataset.dropZone as KitchenItemStatus;
+  if (document.elementFromPoint(x, y)?.closest(".topbar")) return null;
+  return (find("[data-drop-col]", true)?.dataset.dropCol as KitchenItemStatus | undefined) ?? null;
 }
 
 /**
@@ -70,6 +75,7 @@ export function useTicketDrag(onDrop: (ticket: KitchenTicket, to: KitchenItemSta
     let [x, y] = [x0, y0];
     let ghost: HTMLElement | null = null;
     let over: KitchenItemStatus | null = null;
+    const zones = y0 > window.innerHeight / 2 ? "top" : "bottom";
 
     const place = () => {
       if (!ghost) return;
@@ -78,7 +84,7 @@ export function useTicketDrag(onDrop: (ticket: KitchenTicket, to: KitchenItemSta
       const next = at && canDrop(ticket.stage, at) ? at : null;
       if (next !== over) {
         over = next;
-        setDrag({ key: ticket.key, from: ticket.stage, over });
+        setDrag({ key: ticket.key, from: ticket.stage, over, zones });
       }
     };
     const begin = () => {
@@ -94,7 +100,7 @@ export function useTicketDrag(onDrop: (ticket: KitchenTicket, to: KitchenItemSta
       document.body.classList.add("kds-dragging");
       holding.current = true;
       if (touch) navigator.vibrate?.(15);
-      setDrag({ key: ticket.key, from: ticket.stage, over: null });
+      setDrag({ key: ticket.key, from: ticket.stage, over: null, zones });
       place();
     };
     const move = (ev: PointerEvent) => {

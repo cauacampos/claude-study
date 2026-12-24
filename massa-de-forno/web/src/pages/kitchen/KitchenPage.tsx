@@ -59,21 +59,25 @@ export function KitchenPage() {
     return [...all].sort();
   }, [data, sector]);
 
+  // Como está na API: é o que decide o aviso sonoro.
+  const current = useMemo(() => groupTickets((data ?? []).filter((e) => !sector || e.sector === sector), data ?? []), [data, sector]);
+  // O que a tela mostra: com o que acabou de ser solto já na etapa nova.
   const tickets = useMemo(() => {
+    if (!moved.size) return current;
     const all = (data ?? []).map((e) => ({ ...e, status: moved.get(e.itemId) ?? e.status }));
     return groupTickets(all.filter((e) => !sector || e.sector === sector), all);
-  }, [data, sector, moved]);
+  }, [current, data, sector, moved]);
   const byStage = (s: KitchenItemStatus) => tickets.filter((t) => t.stage === s);
 
   // Comanda nova na fila: toca o aviso (não na primeira carga da tela).
   useEffect(() => {
     if (!data) return;
-    const keys = new Set(tickets.map((t) => t.key));
+    const keys = new Set(current.map((t) => t.key));
     const before = seen.current;
     seen.current = keys;
     if (!before || !sound || !audio.current) return;
-    if (tickets.some((t) => t.stage === "na_fila" && !before.has(t.key))) beep(audio.current);
-  }, [data, tickets, sound]);
+    if (current.some((t) => t.stage === "na_fila" && !before.has(t.key))) beep(audio.current);
+  }, [data, current, sound]);
 
   const chooseSector = (s: string) => {
     setSector(s);
@@ -284,7 +288,7 @@ export function KitchenPage() {
 
       {/* Celular e tablet mostram uma etapa por vez: com a comanda na mão, as outras viram áreas de soltar. */}
       {drag && (
-        <div className="kds-drop" aria-hidden>
+        <div className={`kds-drop kds-drop--${drag.zones}`} aria-hidden>
           {STAGES.filter((s) => canDrop(drag.from, s.status)).map((s) => (
             <span key={s.status} data-drop-zone={s.status} className={`kds-drop__zone ${drag.over === s.status ? "is-over" : ""}`}>
               {s.label}

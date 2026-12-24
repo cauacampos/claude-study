@@ -19,6 +19,7 @@ import {
 import type { Summary } from "../api/types";
 import { ADMIN, can, useAuth } from "../auth/AuthContext";
 import { firstName, greeting, money, since } from "../lib/format";
+import { isWaitingCustomerOrder } from "../lib/orders";
 import { useNow, usePolling } from "../lib/usePolling";
 import {
   awaitingEntries,
@@ -100,6 +101,7 @@ export function DashboardPage() {
 function Kpis({ data }: { data: DashboardData }) {
   const active = inProgress(data);
   const ready = active.filter((o) => o.status === "pronto").length;
+  const toConfirm = active.filter(isWaitingCustomerOrder).length;
   const waiting = awaitingPayment(data);
   const waitingCents =
     waiting.bills.reduce((s, b) => s + b.totals.remainingCents, 0) +
@@ -123,7 +125,10 @@ function Kpis({ data }: { data: DashboardData }) {
         tone="orange"
         label="Em andamento"
         value={String(active.length)}
-        note={ready ? `${ready} pronto${ready > 1 ? "s" : ""} para entregar` : "pedidos na cozinha ou no salão"}
+        note={
+          [toConfirm && `${toConfirm} a confirmar`, ready && `${ready} pronto${ready > 1 ? "s" : ""} para entregar`].filter(Boolean).join(" · ") ||
+          "pedidos na cozinha ou no salão"
+        }
       />
       {data.bills ? (
         <Kpi

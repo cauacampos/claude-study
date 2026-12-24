@@ -172,6 +172,7 @@ export function CheckoutPage() {
                           <Icon size={12} aria-hidden /> Pedido #{o.id} · {since(o.createdAt, now)}
                         </small>
                       </span>
+                      {isWaitingCustomerOrder(o) && <span className="chip chip--warn">a confirmar</span>}
                       <strong className="pay-row__amount">{money(o.totals.totalCents)}</strong>
                     </button>
                   </li>

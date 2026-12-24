@@ -3,7 +3,7 @@ import { Banknote, ChefHat, FileText, Plus, Trash2, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { Bill, LoyaltyReward, Order, PaymentMethod } from "../../api/types";
 import { isoDate, money } from "../../lib/format";
-import { orderStatusLabel } from "../../lib/orders";
+import { isWaitingCustomerOrder, orderStatusLabel } from "../../lib/orders";
 import { parseMoney } from "../pos/cart";
 import { Modal } from "../../components/Modal";
 import { Stepper } from "../pos/Stepper";
@@ -251,6 +251,12 @@ export function CheckoutPanel({ target, methods, cashOpen, canDiscount, onChange
       <div className="pos-panel__body">
         {order?.type === "delivery" && (order.deliveryAddress || order.customerPhone) && (
           <p className="muted small">{[order.customerPhone, order.deliveryAddress].filter(Boolean).join(" · ")}</p>
+        )}
+
+        {order && isWaitingCustomerOrder(order) && (
+          <p className="alert" role="status">
+            Pedido do site ainda <strong>a confirmar</strong>: ao receber o pagamento, ele é confirmado e vai para a cozinha.
+          </p>
         )}
 
         <section className="pos-section">
