@@ -635,6 +635,11 @@ function RetentionTab() {
         </li>
         <li>Quem tem fiado (ou outra forma que exige cliente) em aberto, ou pedido em andamento, é pulado até acertar.</li>
         <li>
+          Pedido do site (delivery ou retirada): nome, telefone, endereço e observações saem <strong>90 dias</strong> depois do
+          fim do pedido, ou <strong>30 dias</strong> depois se ele foi cancelado antes de ir para a cozinha. Com fiado em aberto,
+          ficam só nome e telefone até acertar. O pedido e os valores ficam.
+        </li>
+        <li>
           A trilha de auditoria guarda {AUDIT_RETENTION_YEARS} anos (prazo a confirmar com o contador); logins vencidos também são
           apagados.
         </li>
@@ -671,6 +676,7 @@ function RetentionTab() {
           {result.anonymized === 0 ? "Nenhum cliente precisou ser anonimizado." : `${result.anonymized} cliente(s) anonimizado(s).`}
           {result.skipped > 0 && ` ${result.skipped} pulado(s) por fiado ou pedido em andamento.`}
           {result.failed > 0 && ` ${result.failed} com erro (tente de novo; se repetir, avise o suporte).`}
+          {result.onlineOrdersCleared > 0 && ` ${result.onlineOrdersCleared} pedido(s) do site com dados pessoais apagados.`}
           {result.auditPurged > 0 && ` ${result.auditPurged} registro(s) antigos da trilha apagados.`}
         </p>
       )}
@@ -838,6 +844,7 @@ const DETAIL_LABEL: Record<string, string> = {
   anonymized: "anonimizados",
   skipped: "pulados",
   auditPurged: "registros apagados",
+  onlineOrdersCleared: "pedidos do site limpos",
   automatic: "automático",
   rejectedQr: "pedido do QR recusado",
   rejectedSite: "pedido do site recusado",

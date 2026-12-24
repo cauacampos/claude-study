@@ -14,6 +14,12 @@ export const CUSTOMER_RETENTION_DAYS = 365;
  * resolver reclamações. Encerrado há mais que isto, a retenção apaga esses dados (a venda fica).
  */
 export const ONLINE_ORDER_RETENTION_DAYS = 90;
+/**
+ * Pedido do site cancelado sem nunca ter sido aceito (nenhum item foi à cozinha: recusado à mão ou
+ * sozinho depois de 2 h). Não houve venda nem entrega e pode ser trote com o telefone de outra
+ * pessoa: os dados pessoais saem mais cedo.
+ */
+export const ONLINE_REJECTED_RETENTION_DAYS = 30;
 /** A retenção roda ao subir a API e depois a cada 24 h (ver server.ts). */
 export const RETENTION_INTERVAL_MS = 24 * 3600_000;
 
@@ -159,9 +165,14 @@ export class PrivacyService {
    * e o código de acompanhamento, e o nome e o motivo de cancelamento da conta a receber.
    * Pedido com fiado em aberto (forma que exige cliente) guarda só nome e telefone de quem deve,
    * até a conta ser paga ou cancelada (perdoada); o resto sai já. Pedido, valores e venda ficam.
+   * Cancelado sem nunca ter sido aceito (nenhum item com `sent_at`, sem conta a receber) usa o
+   * prazo menor `rejectedCutoff`.
    * Devolve quantos pedidos foram limpos. Roda dentro da transação de quem chama.
    */
-  private clearOnlineOrders(cutoff: string): number {
+  private clearOnlineOrders(cutoff: string, rejectedCutoff: string): number {
+    const NEVER_ACCEPTED = `(status = 'cancelado'
+                  AND NOT EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = orders.id AND i.sent_at IS NOT NULL)
+                  AND NOT EXISTS (SELECT 1 FROM receivables r WHERE r.order_id = orders.id))`;
     const OPEN_FIADO = `EXISTS (SELECT 1 FROM receivables r JOIN payment_methods m ON m.code = r.payment_method
                         WHERE r.order_id = orders.id AND r.status = 'pendente' AND m.requires_customer = 1)`;
     // O que sai mesmo com fiado em aberto.
@@ -177,13 +188,14 @@ export class PrivacyService {
       .prepare(
         `SELECT id, ${OPEN_FIADO} AS fiado FROM orders
          WHERE source = 'cliente' AND type != 'mesa'
-           AND ((status IN ('fechado','cancelado') AND COALESCE(closed_at, updated_at) < ?) OR created_at < ?)
+           AND ((status IN ('fechado','cancelado') AND COALESCE(closed_at, updated_at) < ?) OR created_at < ?
+                OR (${NEVER_ACCEPTED} AND COALESCE(closed_at, updated_at) < ?))
            AND (${REST_LEFT}
                 OR (NOT ${OPEN_FIADO} AND (customer_name IS NOT NULL OR customer_phone IS NOT NULL
                     OR EXISTS (SELECT 1 FROM receivables r WHERE r.order_id = orders.id
                                AND (r.customer_name IS NOT NULL OR COALESCE(r.cancel_reason, '(removido)') != '(removido)')))))`,
       )
-      .all(cutoff, cutoff) as { id: number; fiado: number }[];
+      .all(cutoff, cutoff, rejectedCutoff) as { id: number; fiado: number }[];
     const clearRest = this.db.prepare(
       `UPDATE orders SET delivery_address = NULL, notes = NULL, tracking_code = NULL, change_for_cents = NULL,
          cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE '(removido)' END WHERE id = ?`,
@@ -262,10 +274,11 @@ export class PrivacyService {
 
     // Faxina primeiro: os registros desta rodada não podem cair no corte da trilha.
     const onlineCutoff = new Date(nowMs - ONLINE_ORDER_RETENTION_DAYS * DAY_MS).toISOString();
+    const onlineRejectedCutoff = new Date(nowMs - ONLINE_REJECTED_RETENTION_DAYS * DAY_MS).toISOString();
     const { auditPurged, sessionsPurged, onlineOrdersCleared } = transaction(this.db, () => ({
       auditPurged: this.deps.audit.purgeOlderThan(auditCutoff),
       sessionsPurged: this.deps.users.purgeExpiredSessions(ranAt),
-      onlineOrdersCleared: this.clearOnlineOrders(onlineCutoff),
+      onlineOrdersCleared: this.clearOnlineOrders(onlineCutoff, onlineRejectedCutoff),
     }));
     let anonymized = 0;
     let skipped = 0;

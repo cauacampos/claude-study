@@ -66,7 +66,9 @@ export function PrivacyNoticePage() {
             <p>
               Também <strong>sem cadastro nem login</strong>. Pedimos só nome e telefone (para confirmar e falar com você
               sobre o pedido) e, no delivery, o endereço e um complemento. Esses dados ficam só naquele pedido e são
-              apagados <strong>90 dias</strong> depois que ele termina (o pedido e o valor ficam, sem identificar você). Se ficar
+              apagados automaticamente depois de <strong>90 dias</strong> do fim do pedido, ou depois de{" "}
+              <strong>30 dias</strong> se ele for cancelado antes de ir para a cozinha (o pedido e o valor ficam, sem
+              identificar você). Se ficar
               valor em aberto (fiado), guardamos só nome e telefone até a conta ser paga ou encerrada.
               Você recebe um link secreto para acompanhar o pedido; quem tiver o link vê a situação, os itens e os valores,
               nunca o seu nome, telefone ou endereço. O pagamento é feito na entrega ou na retirada: o site não pede dados

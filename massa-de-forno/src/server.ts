@@ -31,8 +31,8 @@ function runRetention() {
       console.warn(`Retenção não rodou (trava "${r.blocked.reason}"): ${r.blocked.candidates} candidato(s) de ${r.blocked.activeCustomers} cliente(s). Confira a data do servidor; o dono roda pela tela.`);
       return;
     }
-    if (r.anonymized || r.auditPurged || r.failed) {
-      console.log(`Retenção: ${r.anonymized} cliente(s) anonimizado(s), ${r.skipped} pulado(s), ${r.failed} com erro, ${r.auditPurged} registro(s) antigos da trilha apagados`);
+    if (r.anonymized || r.auditPurged || r.failed || r.onlineOrdersCleared) {
+      console.log(`Retenção: ${r.anonymized} cliente(s) anonimizado(s), ${r.skipped} pulado(s), ${r.failed} com erro, ${r.auditPurged} registro(s) antigos da trilha apagados, ${r.onlineOrdersCleared} pedido(s) do site com dados pessoais apagados`);
     }
   } catch (err) {
     console.error("Retenção falhou:", err instanceof Error ? err.message : err);

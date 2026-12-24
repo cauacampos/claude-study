@@ -1121,7 +1121,10 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
     receber, com o motivo de cancelamento dela (o pedido, os valores e a venda ficam); pedido com
     **fiado em aberto** guarda só nome e telefone de quem deve até a conta ser paga ou cancelada
     (perdoada) — o resto sai já; no pagamento misto (ex.: Pix + fiado), o nome fica só na conta do
-    fiado em aberto e sai das outras. Enquanto houver conta em aberto numa forma que exige cliente,
+    fiado em aberto e sai das outras. Pedido **cancelado sem nunca ter sido aceito** (nenhum item
+    foi à cozinha: recusado à mão ou sozinho depois de 2 h) perde os dados depois de **30 dias**
+    (`ONLINE_REJECTED_RETENTION_DAYS`): não houve venda e pode ser trote com o telefone de outra
+    pessoa. Enquanto houver conta em aberto numa forma que exige cliente,
     ela não pode deixar de exigir (e mudar isso vai para a trilha);
   - **trava** (a referência são as rodadas registradas desde a última **forçada**, que reinicia
     a referência; assim um relógio adiantado uma vez não trava para sempre):
@@ -1139,7 +1142,7 @@ Assim as regras podem ser testadas direto, sem subir servidor (veja `test/`).
     `{ "force": true }`, que **só o dono** pode mandar (gerente: 403; a trilha marca `forced`);
   - roda ao subir a API e a cada 24 h (`setInterval` com `unref` em `server.ts`; o log mostra
     só números) e por `POST /privacy/retention/run` `{ "force"?: true }` (dono/gerente; `force`, só o dono), que
-    devolve `{ anonymized, skipped, failed, auditPurged, sessionsPurged, cutoff, ranAt, blocked }`.
+    devolve `{ anonymized, skipped, failed, auditPurged, sessionsPurged, onlineOrdersCleared, cutoff, ranAt, blocked }`.
 - **Funcionários desligados**: a conta só é desativada (a trilha e os pedidos apontam para
   ela). Prazo de retenção dos dados de funcionários: **decisão pendente** (a confirmar com
   contador/advogado, por causa das obrigações trabalhistas).

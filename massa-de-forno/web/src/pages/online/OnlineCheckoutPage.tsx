@@ -472,7 +472,8 @@ export function OnlineCheckoutPage() {
 
             <p className="muted small checkout-online__terms">
               Usamos seu nome, telefone{mode === "delivery" ? " e endereço" : ""} só para preparar e
-              {mode === "delivery" ? " entregar" : " separar"} este pedido e apagamos em 90 dias. Veja o{" "}
+              {mode === "delivery" ? " entregar" : " separar"} este pedido e apagamos depois de 90 dias (30 se
+              ele for cancelado antes de ir para a cozinha). Veja o{" "}
               <Link to="/privacidade" target="_blank" rel="noopener">
                 aviso de privacidade
               </Link>

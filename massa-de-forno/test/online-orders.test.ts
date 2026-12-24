@@ -428,3 +428,43 @@ test("recusa automática: só o site (delivery também), trilha marcada; aceito 
   s.online.create({ ...cliente, customerPhone: phone, type: "retirada", items: [{ productId: lasanha.id }] });
   assert.throws(() => s.online.create({ ...cliente, customerPhone: phone, type: "retirada", items: [{ productId: lasanha.id }] }), /esperando a confirmação/);
 });
+
+test("retenção: pedido do site recusado sem nunca ser aceito sai em 30 dias; o aceito e cancelado, em 90", () => {
+  const { s, lasanha, db } = setup();
+  const dono = s.users.setup({ name: "Dono", username: "dono", password: "senha-de-teste-123" });
+  const recusado = s.online.create({ ...cliente, customerPhone: "11 91111-2222", type: "delivery", address: "Rua B, 2", items: [{ productId: lasanha.id }] });
+  s.orders.rejectCustomerOrder(recusado.id, { reason: "Fora da área de entrega" }, dono.id);
+  const aceito = s.online.create({ ...cliente, customerPhone: "11 93333-4444", type: "delivery", address: "Rua C, 3", items: [{ productId: lasanha.id }] });
+  s.orders.send(aceito.id);
+  s.orders.cancel(aceito.id, { reason: "cliente desistiu" }, dono.id);
+  // Nunca aceitos por outros caminhos: recusa automática e itens cancelados um a um
+  const parado = s.online.create({ ...cliente, customerPhone: "11 95555-6666", type: "retirada", items: [{ productId: lasanha.id }] });
+  assert.equal(s.online.expireStale(Date.now() + 2 * 60 * 60 * 1000 + 60_000), 1);
+  const umAUm = s.online.create({ ...cliente, customerPhone: "11 97777-8888", type: "retirada", items: [{ productId: lasanha.id }] });
+  s.orders.cancelItem(umAUm.id, s.orders.get(umAUm.id).items[0]!.id, { reason: "sem massa" });
+  assert.equal(s.orders.get(umAUm.id).status, "cancelado");
+  // Vendas: paga em Pix e com fiado em aberto. Nunca podem cair no prazo menor
+  const vender = (customerPhone: string, method: "pix" | "fiado") => {
+    const v = s.online.create({ ...cliente, customerPhone, type: "retirada", items: [{ productId: lasanha.id }] });
+    s.orders.send(v.id);
+    s.orders.close(v.id, { payments: [{ method, amountCents: s.orders.get(v.id).totals.totalCents }] });
+    return v.id;
+  };
+  const pago = vender("11 91212-1212", "pix");
+  const fiado = vender("11 93434-3434", "fiado");
+  const phone = (id: number) => (db.prepare("SELECT customer_phone FROM orders WHERE id = ?").get(id) as { customer_phone: string | null }).customer_phone;
+  const now = Date.now();
+
+  assert.equal(s.privacy.runRetention(dono, { force: true }, now + 29 * 86_400_000).onlineOrdersCleared, 0);
+  assert.equal(s.privacy.runRetention(dono, { force: true }, now + 31 * 86_400_000).onlineOrdersCleared, 3);
+  for (const id of [recusado.id, parado.id, umAUm.id]) assert.equal(phone(id), null);
+  assert.equal(phone(pago), "11912121212");
+  assert.equal(phone(fiado), "11934343434");
+  const r = db.prepare("SELECT delivery_address, tracking_code, cancel_reason FROM orders WHERE id = ?").get(recusado.id) as Record<string, string | null>;
+  assert.deepEqual({ ...r }, { delivery_address: null, tracking_code: null, cancel_reason: "(removido)" });
+  assert.equal(phone(aceito.id), "11933334444"); // foi à cozinha: prazo normal
+  assert.equal(s.privacy.runRetention(dono, { force: true }, now + 91 * 86_400_000).onlineOrdersCleared, 3);
+  assert.equal(phone(aceito.id), null);
+  assert.equal(phone(pago), null);
+  assert.equal(phone(fiado), "11934343434"); // quem deve: nome e telefone ficam até acertar
+});
