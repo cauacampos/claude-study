@@ -22,3 +22,17 @@ export function isInKitchen(o: Order) {
 export function orderStatusLabel(o: Order) {
   return isWaitingCustomerOrder(o) ? "A confirmar" : (ORDER_STATUS_LABEL[o.status] ?? o.status);
 }
+
+const TONE: Record<string, "info" | "warn" | "ok" | "neutral" | "money" | "danger"> = {
+  aberto: "neutral",
+  em_preparo: "warn",
+  pronto: "ok",
+  entregue: "info",
+  fechado: "money",
+  cancelado: "danger",
+};
+
+/** Cor do selo da situação (`chip--…`): igual em todas as telas; "A confirmar" pede ação. */
+export function orderStatusTone(o: Order) {
+  return isWaitingCustomerOrder(o) ? "warn" : (TONE[o.status] ?? "neutral");
+}

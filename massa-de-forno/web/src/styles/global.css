@@ -498,6 +498,9 @@ button {
 }
 
 .user-chip__text strong {
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.875rem;
   white-space: nowrap;
 }
@@ -2071,7 +2074,7 @@ button {
    -------------------------------------------------------------------------- */
 
 /* Notebook e monitor comum: menu mais compacto e sem o nome do usuário ao lado da foto. */
-@media (max-width: 1559px) {
+@media (max-width: 1619px) {
   .topbar {
     gap: 14px;
   }
@@ -2174,6 +2177,7 @@ button {
   }
 
   .nav__link {
+    flex: none;
     height: 46px;
   }
 
@@ -2532,6 +2536,12 @@ button {
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 0.8125rem;
   line-height: 1.45;
+}
+
+@media (max-width: 420px) {
+  .receipt {
+    font-size: 0.75rem;
+  }
 }
 
 @media (max-width: 1199px) {
@@ -2948,6 +2958,12 @@ button {
   display: none;
 }
 
+@media (max-width: 600px) {
+  .kds__tabs .cat-tab {
+    padding: 0 10px;
+  }
+}
+
 .kds__board {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3016,7 +3032,12 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  margin: 0;
   font-size: 1.125rem;
+}
+
+.kds-ticket__head h3 svg {
+  flex: none;
 }
 
 .kds-ticket__meta {
@@ -3174,7 +3195,7 @@ button {
   align-self: stretch;
   min-height: 240px;
   border-radius: 18px;
-  outline: 2px dashed var(--border);
+  outline: 2px dashed color-mix(in srgb, var(--primary) 45%, var(--border));
   outline-offset: 6px;
 }
 
@@ -3231,7 +3252,7 @@ button {
     flex: 1;
     place-items: center;
     height: 84px;
-    border: 2px dashed var(--border);
+    border: 2px dashed color-mix(in srgb, var(--primary) 45%, var(--border));
     border-radius: 16px;
     color: var(--text);
     font-weight: 700;
@@ -4790,10 +4811,21 @@ button {
   grid-template-columns: repeat(2, auto);
 }
 
-.track-kpis {
-  display: grid;
+/* .kpis junto: até 1199px o Painel empurra os indicadores dele para baixo (order: 3). */
+.track-kpis.kpis {
+  order: 0;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+}
+
+.kpi--button[aria-pressed="true"] {
+  border-color: var(--primary);
+}
+
+@media (max-width: 767px) {
+  .track-kpis.kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .kpi--button {
@@ -4973,12 +5005,11 @@ button {
   }
 
   .orders-tabs .segmented__btn {
-    padding: 0 10px;
+    padding: 0 6px;
+    white-space: nowrap;
   }
 
   .track-kpis.kpis {
-    order: 0;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
 

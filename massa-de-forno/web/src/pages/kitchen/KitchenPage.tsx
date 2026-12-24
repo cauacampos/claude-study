@@ -64,7 +64,11 @@ export function KitchenPage() {
   // O que a tela mostra: com o que acabou de ser solto já na etapa nova.
   const tickets = useMemo(() => {
     if (!moved.size) return current;
-    const all = (data ?? []).map((e) => ({ ...e, status: moved.get(e.itemId) ?? e.status }));
+    const at = new Date().toISOString();
+    const all = (data ?? []).map((e) => {
+      const status = moved.get(e.itemId);
+      return status && status !== e.status ? { ...e, status, statusSince: at } : e;
+    });
     return groupTickets(all.filter((e) => !sector || e.sector === sector), all);
   }, [current, data, sector, moved]);
   const byStage = (s: KitchenItemStatus) => tickets.filter((t) => t.stage === s);

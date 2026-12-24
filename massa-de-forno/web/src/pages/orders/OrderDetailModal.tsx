@@ -6,7 +6,7 @@ import type { Order, OrderItem } from "../../api/types";
 import { ADMIN, CASHIER, can, useAuth } from "../../auth/AuthContext";
 import { Modal } from "../../components/Modal";
 import { money } from "../../lib/format";
-import { orderStatusLabel } from "../../lib/orders";
+import { orderStatusLabel, orderStatusTone } from "../../lib/orders";
 import { RESTAURANT_TZ } from "../reports/period";
 import { orderCode } from "../dashboard-data";
 import { ITEM_STATUS_LABEL, ITEM_STATUS_TONE, orderTitle } from "./order-view";
@@ -169,11 +169,11 @@ export function OrderDetailModal({
             <small className="muted">{TYPE_LABEL[order.type]}</small>
             <small className="muted">
               Aberto em {dayHm.format(new Date(order.createdAt))}
-              {order.createdByName ? ` por ${order.createdByName}` : order.source === "cliente" ? " pelo QR da mesa" : ""}
+              {order.createdByName ? ` por ${order.createdByName}` : order.source === "cliente" ? (order.type === "mesa" ? " pelo QR da mesa" : " pelo site") : ""}
               {order.closedAt && ` · ${order.status === "cancelado" ? "cancelado" : "pago"} às ${hm.format(new Date(order.closedAt))}`}
             </small>
           </span>
-          <span className={`chip chip--${order.status === "cancelado" ? "danger" : order.status === "fechado" ? "money" : "info"}`}>
+          <span className={`chip chip--${orderStatusTone(order)}`}>
             {orderStatusLabel(order)}
           </span>
         </div>

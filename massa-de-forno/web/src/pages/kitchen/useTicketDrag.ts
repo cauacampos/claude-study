@@ -6,6 +6,8 @@ import { STAGES, type KitchenTicket } from "./tickets";
 const HOLD_MS = 280;
 /** Distância (px) para o mouse começar a arrastar, e que no toque ainda conta como parado. */
 const SLOP = 8;
+/** No toque, a área só vale depois de o dedo parar nela: quem está rolando a tela solta em movimento. */
+const DWELL_MS = 160;
 
 export interface TicketDrag {
   key: string;
@@ -30,6 +32,7 @@ export const canDrop = (from: KitchenItemStatus, to: KitchenItemStatus) => rank(
  * na barra do topo é "fora".
  */
 function stageAt(x: number, y: number): KitchenItemStatus | null {
+  if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return null;
   const inside = (el: HTMLElement, toBottom: boolean) => {
     const r = el.getBoundingClientRect();
     return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && (toBottom || y <= r.bottom);
@@ -74,7 +77,9 @@ export function useTicketDrag(onDrop: (ticket: KitchenTicket, to: KitchenItemSta
     const { pointerId, clientX: x0, clientY: y0 } = e;
     let [x, y] = [x0, y0];
     let ghost: HTMLElement | null = null;
-    let over: KitchenItemStatus | null = null;
+    let aim: KitchenItemStatus | null = null; // embaixo do dedo agora
+    let over: KitchenItemStatus | null = null; // onde solta (destacada na tela)
+    let dwell = 0;
     const zones = y0 > window.innerHeight / 2 ? "top" : "bottom";
 
     const place = () => {
@@ -82,10 +87,16 @@ export function useTicketDrag(onDrop: (ticket: KitchenTicket, to: KitchenItemSta
       ghost.style.transform = `translate(${x - x0}px, ${y - y0}px) rotate(2deg)`;
       const at = stageAt(x, y);
       const next = at && canDrop(ticket.stage, at) ? at : null;
-      if (next !== over) {
-        over = next;
-        setDrag({ key: ticket.key, from: ticket.stage, over, zones });
-      }
+      if (next === aim) return;
+      aim = next;
+      window.clearTimeout(dwell);
+      settle(touch ? null : next);
+      if (touch && next) dwell = window.setTimeout(() => settle(next), DWELL_MS);
+    };
+    const settle = (stage: KitchenItemStatus | null) => {
+      if (stage === over) return;
+      over = stage;
+      setDrag({ key: ticket.key, from: ticket.stage, over, zones });
     };
     const begin = () => {
       // Quem segue o cursor é uma cópia: a comanda continua na coluna, e a atualização da tela
@@ -135,6 +146,7 @@ export function useTicketDrag(onDrop: (ticket: KitchenTicket, to: KitchenItemSta
 
     const finish = () => {
       window.clearTimeout(timer);
+      window.clearTimeout(dwell);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);

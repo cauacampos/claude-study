@@ -4,9 +4,9 @@ import { api } from "../../api/client";
 import type { Order, OrderType, RestaurantTable } from "../../api/types";
 import { ADMIN, can, useAuth } from "../../auth/AuthContext";
 import { isoDate, money, since } from "../../lib/format";
-import { isInKitchen, isWaitingCustomerOrder, orderStatusLabel } from "../../lib/orders";
+import { isInKitchen, isWaitingCustomerOrder, orderStatusLabel, orderStatusTone } from "../../lib/orders";
 import { useNow, usePolling } from "../../lib/usePolling";
-import { orderCode, STATUS_TONE } from "../dashboard-data";
+import { orderCode } from "../dashboard-data";
 import { RESTAURANT_TZ, restaurantNow } from "../reports/period";
 import { itemProgress, orderTitle } from "./order-view";
 import { OrderDetailModal } from "./OrderDetailModal";
@@ -129,7 +129,7 @@ export function OrdersTrackTab() {
       </header>
 
       <div className="kpis track-kpis">
-        <button type="button" className="kpi kpi--button" onClick={() => setFilter("confirmar")}>
+        <button type="button" className="kpi kpi--button" aria-pressed={filter === "confirmar"} onClick={() => setFilter("confirmar")}>
           <span className="kpi__icon tone-blue" aria-hidden>
             <BellRing size={20} />
           </span>
@@ -138,7 +138,7 @@ export function OrdersTrackTab() {
             <strong className="kpi__value">{live.data ? summary.waiting : "…"}</strong>
           </span>
         </button>
-        <button type="button" className="kpi kpi--button" onClick={() => setFilter("cozinha")}>
+        <button type="button" className="kpi kpi--button" aria-pressed={filter === "cozinha"} onClick={() => setFilter("cozinha")}>
           <span className="kpi__icon tone-orange" aria-hidden>
             <ChefHat size={20} />
           </span>
@@ -147,7 +147,7 @@ export function OrdersTrackTab() {
             <strong className="kpi__value">{live.data ? summary.cooking : "…"}</strong>
           </span>
         </button>
-        <button type="button" className="kpi kpi--button" onClick={() => setFilter("prontos")}>
+        <button type="button" className="kpi kpi--button" aria-pressed={filter === "prontos"} onClick={() => setFilter("prontos")}>
           <span className="kpi__icon tone-green" aria-hidden>
             <Clock size={20} />
           </span>
@@ -156,7 +156,7 @@ export function OrdersTrackTab() {
             <strong className="kpi__value">{live.data ? summary.ready : "…"}</strong>
           </span>
         </button>
-        <button type="button" className="kpi kpi--button" onClick={() => setFilter("aguardando")}>
+        <button type="button" className="kpi kpi--button" aria-pressed={filter === "aguardando"} onClick={() => setFilter("aguardando")}>
           <span className="kpi__icon tone-red" aria-hidden>
             <HandCoins size={20} />
           </span>
@@ -255,12 +255,12 @@ export function OrdersTrackTab() {
                       <small className="muted">
                         #{o.id} · {time.format(new Date(o.createdAt))}
                         {o.status !== "fechado" && o.status !== "cancelado" && ` · há ${since(o.createdAt, now)}`}
-                        {o.createdByName ? ` · ${o.createdByName}` : o.source === "cliente" ? " · pelo QR" : ""}
+                        {o.createdByName ? ` · ${o.createdByName}` : o.source === "cliente" ? (o.type === "mesa" ? " · pelo QR" : " · pelo site") : ""}
                       </small>
                       {p && <small>{p}</small>}
                     </span>
                     <span className="finance-row__value">
-                      <span className={`chip chip--${o.status === "cancelado" ? "danger" : o.status === "fechado" ? "money" : (STATUS_TONE[o.status] ?? "neutral")}`}>
+                      <span className={`chip chip--${orderStatusTone(o)}`}>
                         {orderStatusLabel(o)}
                       </span>
                       <strong>{money(o.totals.totalCents)}</strong>

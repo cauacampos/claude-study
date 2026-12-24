@@ -2,7 +2,7 @@ import { api } from "../api/client";
 import type { Bill, Ingredient, Order, ProductRanking, RestaurantTable, Summary, User } from "../api/types";
 import { ADMIN, FLOOR, can } from "../auth/AuthContext";
 import { addDays, isoDate } from "../lib/format";
-import { orderStatusLabel } from "../lib/orders";
+import { orderStatusLabel, orderStatusTone } from "../lib/orders";
 
 /** Tudo o que o painel mostra. O que o perfil não pode ver vem como null. */
 export interface DashboardData {
@@ -58,17 +58,10 @@ export interface QueueEntry {
   detail: string;
   since: string;
   /** Selo da direita: status do pedido ou valor a pagar. */
-  badge: { label: string; tone: "info" | "warn" | "ok" | "neutral" | "money" };
+  badge: { label: string; tone: ReturnType<typeof orderStatusTone> };
 }
 
 const IN_PROGRESS = new Set(["aberto", "em_preparo", "pronto"]);
-
-export const STATUS_TONE: Record<string, QueueEntry["badge"]["tone"]> = {
-  aberto: "neutral",
-  em_preparo: "warn",
-  pronto: "ok",
-  entregue: "info",
-};
 
 export function itemCount(o: Order) {
   return o.items.filter((i) => i.status !== "cancelado").reduce((s, i) => s + i.quantity, 0);
@@ -107,7 +100,7 @@ export function inProgressEntries(d: DashboardData): QueueEntry[] {
         title: orderTitle(o, n),
         detail: `Pedido #${o.id} · ${plural(itemCount(o), "item", "itens")}`,
         since: o.createdAt,
-        badge: { label: orderStatusLabel(o), tone: STATUS_TONE[o.status] ?? "neutral" },
+        badge: { label: orderStatusLabel(o), tone: orderStatusTone(o) },
       };
     });
 }
